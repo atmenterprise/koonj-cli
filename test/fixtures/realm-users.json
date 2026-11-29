@@ -1,0 +1,9 @@
+{
+  "realm": "koonj",
+  "users": [
+    { "username": "service-account-koonj-agent", "serviceAccountClientId": "koonj-agent" },
+    { "username": "admin@appsthatmatter.uk", "credentials": [{ "type": "password", "value": "KoonjDev-Admin-26!", "temporary": false }] },
+    { "username": "otp@example.com", "credentials": [{ "type": "otp", "value": "x" }] },
+    { "username": "viewer@appsthatmatter.uk", "credentials": [{ "type": "password", "value": "KoonjDev-Viewer-26!", "temporary": false }] }
+  ]
+}

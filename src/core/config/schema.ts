@@ -90,12 +90,11 @@ export const KoonjConfigSchema = z
     if (config.fuse.smb && !config.fuse.enabled) {
       ctx.addIssue({ code: 'custom', path: ['fuse', 'smb'], message: 'The SMB gateway needs the FUSE gateway enabled' });
     }
+    // Report a clash on both ports, so whichever one the user is editing shows it.
     const ports = Object.entries(config.ports);
-    const seen = new Map<number, string>();
     for (const [name, port] of ports) {
-      const other = seen.get(port);
-      if (other) ctx.addIssue({ code: 'custom', path: ['ports', name], message: `Port ${port} is already used for ${other}` });
-      seen.set(port, name);
+      const other = ports.find(([otherName, otherPort]) => otherName !== name && otherPort === port);
+      if (other) ctx.addIssue({ code: 'custom', path: ['ports', name], message: `Port ${port} is already used for ${other[0]}` });
     }
   });
 

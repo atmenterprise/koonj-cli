@@ -1,23 +1,23 @@
 export interface CommandInfo {
   name: string;
+  usage: string;
   summary: string;
 }
 
-/** Commands planned for the CLI. Phase 1 ships the scaffolding; each lands in Phase 2. */
 export const COMMANDS: readonly CommandInfo[] = [
-  { name: 'doctor', summary: 'Check that Docker and this machine are ready for Koonj' },
-  { name: 'install', summary: 'Download, configure and start Koonj' },
-  { name: 'start', summary: 'Start the Koonj stack' },
-  { name: 'stop', summary: 'Stop the Koonj stack' },
-  { name: 'restart', summary: 'Restart the Koonj stack' },
-  { name: 'status', summary: 'Show the health of each service' },
-  { name: 'logs', summary: 'Show service logs' },
-  { name: 'open', summary: 'Open the Koonj console in your browser' },
-  { name: 'config', summary: 'View or change the configuration' },
-  { name: 'upgrade', summary: 'Upgrade to a newer Koonj release' },
-  { name: 'backup', summary: 'Back up the databases and configuration' },
-  { name: 'restore', summary: 'Restore from a backup' },
-  { name: 'uninstall', summary: 'Remove Koonj from this machine' },
+  { name: 'doctor', usage: 'doctor', summary: 'Check that Docker and this machine are ready for Koonj' },
+  { name: 'install', usage: 'install', summary: 'Download, configure and start Koonj' },
+  { name: 'start', usage: 'start', summary: 'Start the Koonj stack' },
+  { name: 'stop', usage: 'stop', summary: 'Stop the Koonj stack' },
+  { name: 'restart', usage: 'restart', summary: 'Restart the Koonj stack' },
+  { name: 'status', usage: 'status', summary: 'Show the health of each service' },
+  { name: 'logs', usage: 'logs [service…]', summary: 'Show service logs' },
+  { name: 'open', usage: 'open', summary: 'Open the Koonj console in your browser' },
+  { name: 'config', usage: 'config get|set|edit', summary: 'View or change the configuration' },
+  { name: 'upgrade', usage: 'upgrade', summary: 'Upgrade to a newer Koonj release' },
+  { name: 'backup', usage: 'backup', summary: 'Back up the databases and configuration' },
+  { name: 'restore', usage: 'restore [file]', summary: 'Restore the databases from a backup' },
+  { name: 'uninstall', usage: 'uninstall', summary: 'Remove Koonj from this machine' },
 ];
 
 export function findCommand(name: string): CommandInfo | undefined {

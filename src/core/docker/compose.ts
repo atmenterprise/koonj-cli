@@ -1,19 +1,12 @@
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 import { KoonjError } from '../errors.js';
-import {
-  defaultRunner,
-  defaultStreamRunner,
-  type LineHandler,
-  type RunResult,
-  type Runner,
-  type StreamRunner,
-} from '../exec.js';
+import { withDefaultRunners, type LineHandler, type RunResult, type Runners } from '../exec.js';
 
 export interface ComposeProject {
   /** Directory holding the compose files; relative paths inside them resolve here. */
   directory: string;
-  /** Compose project name (`-p`). The bundle's compose file sets `name: koonj`. */
+  /** Compose project name (`-p`). */
   name: string;
   /** Compose files, relative to `directory` or absolute, in override order. */
   files: readonly string[];
@@ -30,6 +23,7 @@ const PsEntrySchema = z
     State: z.string(),
     Health: z.string().optional().default(''),
     ExitCode: z.number().optional().default(0),
+    Status: z.string().optional().default(''),
   })
   .loose();
 
@@ -41,6 +35,8 @@ export interface ServiceStatus {
   /** healthy | unhealthy | starting, or '' when the service has no healthcheck. */
   health: string;
   exitCode: number;
+  /** Human-readable status, e.g. "Up 5 minutes (healthy)". */
+  status: string;
 }
 
 /** Parses `docker compose ps --format json`, which is NDJSON on current Compose and a JSON array on older releases. */
@@ -58,14 +54,34 @@ export function parsePs(stdout: string): ServiceStatus[] {
       state: parsed.State,
       health: parsed.Health,
       exitCode: parsed.ExitCode,
+      status: parsed.Status,
     };
   });
+}
+
+export interface ProgressLine {
+  kind: 'image' | 'container' | 'network' | 'volume' | 'service';
+  name: string;
+  status: string;
+}
+
+/**
+ * Parses Compose's plain (non-TTY) progress lines, e.g. ` Image postgres:18 Pulled`
+ * or ` Container koonj-postgres-1 Healthy`. Older releases omit the resource kind.
+ */
+export function parseProgressLine(line: string): ProgressLine | null {
+  const match = line.trim().match(/^(?:(Image|Container|Network|Volume)\s+)?(\S+)\s+([A-Z][a-z]+)$/);
+  if (!match) return null;
+  const [, kind, name = '', status = ''] = match;
+  return { kind: (kind?.toLowerCase() ?? 'service') as ProgressLine['kind'], name, status };
 }
 
 export interface UpOptions {
   /** Wait for services to be running/healthy (`--wait`). Default true. */
   wait?: boolean;
   waitTimeoutSeconds?: number;
+  /** Only these services (and their dependencies). */
+  services?: readonly string[];
 }
 
 export interface LogsOptions {
@@ -81,12 +97,19 @@ export interface LogsOptions {
  * always fall back to plain `docker compose` in the deployment directory.
  */
 export class Compose {
+  private readonly runners: Runners;
+
   constructor(
     readonly project: ComposeProject,
-    private readonly run: Runner = defaultRunner,
-    private readonly stream: StreamRunner = defaultStreamRunner,
+    runners: Partial<Runners> = {},
   ) {
     if (project.files.length === 0) throw new Error('A compose project needs at least one compose file.');
+    this.runners = withDefaultRunners(runners);
+  }
+
+  /** The same project with different profiles, e.g. the core stack without the FUSE gateway. */
+  withProfiles(profiles: readonly string[]): Compose {
+    return new Compose({ ...this.project, profiles }, this.runners);
   }
 
   /** Global arguments placed before every compose subcommand. */
@@ -111,24 +134,13 @@ export class Compose {
   }
 
   private async exec(subcommand: readonly string[], action: string): Promise<RunResult> {
-    const result = await this.run('docker', this.args(subcommand), { cwd: this.project.directory });
-    return this.ensureOk(result, action);
+    const result = await this.runners.run('docker', this.args(subcommand), { cwd: this.project.directory });
+    return ensureOk(result, action);
   }
 
   private async execStreaming(subcommand: readonly string[], action: string, onLine: LineHandler): Promise<RunResult> {
-    const result = await this.stream('docker', this.args(subcommand), onLine, { cwd: this.project.directory });
-    return this.ensureOk(result, action);
-  }
-
-  private ensureOk(result: RunResult, action: string): RunResult {
-    if (result.notFound) {
-      throw new KoonjError('Docker is not installed or not on PATH.', 'Run `koonj doctor` to check your setup.');
-    }
-    if (result.exitCode !== 0) {
-      const detail = result.stderr.trim().split('\n').slice(-5).join('\n');
-      throw new KoonjError(`docker compose failed to ${action}.${detail ? `\n${detail}` : ''}`);
-    }
-    return result;
+    const result = await this.runners.stream('docker', this.args(subcommand), onLine, { cwd: this.project.directory });
+    return ensureOk(result, action);
   }
 
   /** Validates the compose files and env file together without starting anything. */
@@ -139,7 +151,13 @@ export class Compose {
   /** The service names compose sees with the current files and profiles. */
   async services(): Promise<string[]> {
     const result = await this.exec(['config', '--services'], 'list services');
-    return result.stdout.split('\n').map((line) => line.trim()).filter(Boolean);
+    return lines(result.stdout);
+  }
+
+  /** Every image the stack uses. */
+  async images(): Promise<string[]> {
+    const result = await this.exec(['config', '--images'], 'list images');
+    return [...new Set(lines(result.stdout))];
   }
 
   async pull(onLine: LineHandler = () => {}): Promise<void> {
@@ -152,11 +170,11 @@ export class Compose {
       args.push('--wait');
       if (options.waitTimeoutSeconds !== undefined) args.push('--wait-timeout', String(options.waitTimeoutSeconds));
     }
-    await this.execStreaming(args, 'start the stack', onLine);
+    await this.execStreaming([...args, ...(options.services ?? [])], 'start the stack', onLine);
   }
 
-  async stop(onLine: LineHandler = () => {}): Promise<void> {
-    await this.execStreaming(['stop'], 'stop the stack', onLine);
+  async stop(services: readonly string[] = [], onLine: LineHandler = () => {}): Promise<void> {
+    await this.execStreaming(['stop', ...services], 'stop the stack', onLine);
   }
 
   /** Removes containers and networks. Volumes (the database and broker data) are kept unless asked. */
@@ -171,11 +189,41 @@ export class Compose {
     return parsePs(result.stdout);
   }
 
-  async logs(services: readonly string[], options: LogsOptions, onLine: LineHandler): Promise<void> {
-    const args = ['logs', '--no-color'];
+  /** Runs a command in a running service, with stdin/stdout connected to files (binary-safe). */
+  async execWithFiles(
+    service: string,
+    command: readonly string[],
+    files: { stdinFile?: string; stdoutFile?: string },
+    action: string,
+  ): Promise<void> {
+    const result = await this.runners.redirect('docker', this.args(['exec', '-T', service, ...command]), {
+      cwd: this.project.directory,
+      ...files,
+    });
+    ensureOk(result, action);
+  }
+
+  /** Streams logs straight to this terminal. Resolves with the exit code. */
+  async logs(services: readonly string[], options: LogsOptions): Promise<number> {
+    const args = ['logs'];
     if (options.follow) args.push('--follow');
     if (options.tail !== undefined) args.push('--tail', String(options.tail));
     if (options.timestamps) args.push('--timestamps');
-    await this.execStreaming([...args, ...services], 'read logs', onLine);
+    return this.runners.interactive('docker', this.args([...args, ...services]), { cwd: this.project.directory });
   }
+}
+
+function lines(text: string): string[] {
+  return text.split('\n').map((line) => line.trim()).filter(Boolean);
+}
+
+function ensureOk(result: RunResult, action: string): RunResult {
+  if (result.notFound) {
+    throw new KoonjError('Docker is not installed or not on PATH.', 'Run `koonj doctor` to check your setup.');
+  }
+  if (result.exitCode !== 0) {
+    const detail = result.stderr.trim().split('\n').slice(-8).join('\n');
+    throw new KoonjError(`docker compose failed to ${action}.${detail ? `\n${detail}` : ''}`);
+  }
+  return result;
 }

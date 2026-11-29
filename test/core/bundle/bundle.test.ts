@@ -135,14 +135,14 @@ describe('ensureBundle', () => {
     const onProgress = vi.fn();
     const dest = join(dir, 'releases', '1.2.3');
 
-    expect(await ensureBundle(manifest, manifestLocation, dest, { fetchImpl, onProgress })).toEqual({ downloaded: true });
+    expect(await ensureBundle(manifest, manifestLocation, dest, { fetchImpl, onProgress })).toEqual({ source: 'downloaded' });
     expect(fetchImpl).toHaveBeenCalledWith(
       'https://github.com/atmenterprise/koonj/releases/download/1.2.3/koonj-cli-1.2.3.tar.gz',
       expect.anything(),
     );
     expect(onProgress).toHaveBeenLastCalledWith({ receivedBytes: bytes.length, totalBytes: bytes.length });
 
-    expect(await ensureBundle(manifest, manifestLocation, dest, { fetchImpl })).toEqual({ downloaded: false });
+    expect(await ensureBundle(manifest, manifestLocation, dest, { fetchImpl })).toEqual({ source: 'cached' });
     expect(fetchImpl).toHaveBeenCalledTimes(1);
   });
 

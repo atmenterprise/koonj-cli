@@ -2,7 +2,34 @@
 
 Install, configure and run [Koonj](https://github.com/atmenterprise/koonj) on your own machine. The only prerequisite is Docker.
 
-> **Status:** Phase 1 (scaffolding). The core modules are in place and tested. The user-facing commands (`install`, `start`, `status`, …) arrive in Phase 2.
+## Quick start
+
+```sh
+npx koonj doctor     # check Docker and this machine
+npx koonj install    # answer a few questions; Koonj starts when it finishes
+npx koonj open       # open the console
+```
+
+`install` generates every password and replaces the realm's published default account passwords. It shows the new ones once at the end.
+
+## Commands
+
+| Command | What it does |
+| --- | --- |
+| `doctor` | Checks Docker and Compose versions, Docker memory, disk space, free ports, the data folder, and FUSE support on Linux |
+| `install` | Interactive wizard, or `--yes` / `--config file.json` with `--host`, `--ui-port`, `--data-dir`, `--openobserve <email>` |
+| `start` · `stop` · `restart` | Start (waiting until healthy), stop, or restart the stack |
+| `status [--json]` | Health of every service plus the URLs. Exits 3 when not fully running |
+| `logs [service…] [-f] [--tail n]` | Service logs |
+| `open` | Opens the console in your browser |
+| `config get [key] [--reveal]` | Shows settings (`ports.ui`) or `.env` keys (`KOONJ_LOG_LEVEL`). Secrets are masked |
+| `config set <key> <value> [--no-apply]` | Validates a change, re-derives the values that depend on it, and applies it to the running stack, including Keycloak's console URL |
+| `config edit` | Opens `.env` in `$EDITOR`, then validates it |
+| `upgrade [--release v]` | Backs up, three-way merges `.env`, pulls and restarts. If the new release fails to start, it offers to roll back |
+| `backup` · `restore [file]` | `pg_dump` of the Koonj and Keycloak databases plus the config. Restore drops and recreates both databases |
+| `uninstall [--purge]` | Removes the containers but keeps the data and settings for a reinstall. `--purge` also deletes volumes and settings. Your data folder and backups are never deleted |
+
+`config set` refuses database, Keycloak and RabbitMQ passwords: those services keep their passwords inside their data volumes, so changing `.env` alone would lock Koonj out. It also refuses values the CLI derives itself, such as `KOONJ_PUBLIC_UI_URL`, and points you to the setting they come from.
 
 ## How it works
 
@@ -36,8 +63,12 @@ npm run build             # compile to dist/
 
 | Path | Purpose |
 | --- | --- |
-| `src/cli.tsx` | Entry point: argument parsing, renders the Ink app |
-| `src/app.tsx` | Root Ink component |
+| `src/cli.tsx` | Entry point: argument parsing and command routing |
+| `src/commands/` | One Ink screen per command, including the install wizard questions |
+| `src/ui/` | Shared Ink components: task list, prompts, wizard |
+| `src/plain.ts` | Commands that hand the terminal to another program or print JSON |
+| `src/core/ops/` | The operations (install, upgrade, backup, config, …). They report progress as task events and contain no UI code |
+| `src/core/keycloak.ts` | Keycloak admin REST client for the post-install steps |
 | `src/core/docker/` | Detect Docker/Compose and check versions; `Compose` wrapper (pull, up, ps, logs, down) |
 | `src/core/bundle/` | Release manifest schema, download, checksum verification and extraction |
 | `src/core/config/` | User config schema, secret generation, `.env` derivation, `.env` reader/writer that keeps comments |
@@ -55,6 +86,10 @@ npm run build             # compile to dist/
 | --- | --- |
 | `KOONJ_HOME` | `~/.koonj` |
 | `KOONJ_RELEASES_URL` | `https://github.com/atmenterprise/koonj/releases` |
+| `KOONJ_PROJECT_NAME` | `koonj` (Compose project name; lets several installs run side by side) |
+| `KOONJ_DEBUG` | unset (set it to show stack traces for unexpected errors) |
+
+To test against a bundle that isn't released yet, write a `manifest.json` next to the tarball and run `koonj install --manifest ./manifest.json`.
 
 ## License
 

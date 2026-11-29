@@ -49,8 +49,8 @@ describe('detectDocker', () => {
 });
 
 describe('parsePs', () => {
-  const entry = { Name: 'koonj-postgres-1', Service: 'postgres', State: 'running', Health: 'healthy', ExitCode: 0, Extra: 'x' };
-  const expected = [{ container: 'koonj-postgres-1', service: 'postgres', state: 'running', health: 'healthy', exitCode: 0 }];
+  const entry = { Name: 'koonj-postgres-1', Service: 'postgres', State: 'running', Health: 'healthy', ExitCode: 0, Status: 'Up 2 minutes (healthy)', Extra: 'x' };
+  const expected = [{ container: 'koonj-postgres-1', service: 'postgres', state: 'running', health: 'healthy', exitCode: 0, status: 'Up 2 minutes (healthy)' }];
 
   it('parses NDJSON output', () => {
     expect(parsePs(`${JSON.stringify(entry)}\n`)).toEqual(expected);
@@ -88,13 +88,13 @@ describe('Compose', () => {
 
   it('runs up detached and waits for health', async () => {
     const stream = vi.fn<StreamRunner>(async () => ok());
-    await new Compose(project, fakeRunner({}), stream).up({ waitTimeoutSeconds: 300 });
+    await new Compose(project, { run: fakeRunner({}), stream }).up({ waitTimeoutSeconds: 300 });
     expect(stream.mock.calls[0]?.[1].slice(-6)).toEqual(['up', '--detach', '--remove-orphans', '--wait', '--wait-timeout', '300']);
   });
 
   it('keeps volumes on down unless asked', async () => {
     const stream = vi.fn<StreamRunner>(async () => ok());
-    const compose = new Compose(project, fakeRunner({}), stream);
+    const compose = new Compose(project, { run: fakeRunner({}), stream });
     await compose.down();
     await compose.down({ removeVolumes: true });
     expect(stream.mock.calls[0]?.[1]).not.toContain('--volumes');
@@ -103,7 +103,7 @@ describe('Compose', () => {
 
   it('turns a failed command into a KoonjError with the tail of stderr', async () => {
     const failing: Runner = async () => ({ exitCode: 1, stdout: '', stderr: 'line1\nrequired variable KOONJ_DB_PASSWORD is missing', notFound: false });
-    const error = await new Compose(project, failing).validate().catch((e: unknown) => e);
+    const error = await new Compose(project, { run: failing }).validate().catch((e: unknown) => e);
     expect(error).toBeInstanceOf(KoonjError);
     expect((error as Error).message).toMatch(/validate the configuration[\s\S]*KOONJ_DB_PASSWORD/);
   });

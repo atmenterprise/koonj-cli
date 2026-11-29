@@ -72,3 +72,51 @@ export const defaultStreamRunner: StreamRunner = async (file, args, onLine, opti
   await Promise.all(pipes);
   return toRunResult(result as Parameters<typeof toRunResult>[0]);
 };
+
+export interface RedirectOptions extends RunOptions {
+  /** Feed this file to the command's stdin. */
+  stdinFile?: string;
+  /** Write the command's stdout to this file (binary-safe). */
+  stdoutFile?: string;
+}
+
+/** Runs a command with stdin and/or stdout connected to files, e.g. `pg_dump > file`. */
+export type RedirectRunner = (file: string, args: readonly string[], options: RedirectOptions) => Promise<RunResult>;
+
+export const defaultRedirectRunner: RedirectRunner = async (file, args, options) => {
+  const result = await execa(file, args, {
+    ...toExecaOptions(options),
+    stdin: options.stdinFile !== undefined ? { file: options.stdinFile } : 'ignore',
+    ...(options.stdoutFile !== undefined && { stdout: { file: options.stdoutFile } }),
+  });
+  return toRunResult(result as Parameters<typeof toRunResult>[0]);
+};
+
+/** Runs a command attached to this terminal (logs -f, $EDITOR). Resolves with its exit code. */
+export type InteractiveRunner = (file: string, args: readonly string[], options?: RunOptions) => Promise<number>;
+
+export const defaultInteractiveRunner: InteractiveRunner = async (file, args, options = {}) => {
+  const { stdin: _stdin, ...base } = toExecaOptions(options);
+  const result = await execa(file, args, { ...base, stdio: 'inherit' });
+  if ((result as { code?: string }).code === 'ENOENT') return 127;
+  return result.exitCode ?? 1;
+};
+
+/** Every way the CLI runs external commands, injectable as one unit for tests. */
+export interface Runners {
+  run: Runner;
+  stream: StreamRunner;
+  redirect: RedirectRunner;
+  interactive: InteractiveRunner;
+}
+
+export const defaultRunners: Runners = {
+  run: defaultRunner,
+  stream: defaultStreamRunner,
+  redirect: defaultRedirectRunner,
+  interactive: defaultInteractiveRunner,
+};
+
+export function withDefaultRunners(partial: Partial<Runners> = {}): Runners {
+  return { ...defaultRunners, ...partial };
+}

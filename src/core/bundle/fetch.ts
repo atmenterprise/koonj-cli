@@ -174,6 +174,9 @@ export async function extractBundle(tarball: string, destination: string, expect
   }
 }
 
+/** Where an ensured bundle came from: already extracted, a local file, or the network. */
+export type BundleSource = 'cached' | 'local' | 'downloaded';
+
 /**
  * Makes the release described by `manifest` available at `destination`,
  * downloading and verifying it unless an identical copy is already there.
@@ -184,8 +187,8 @@ export async function ensureBundle(
   manifestLocation: string,
   destination: string,
   options: BundleOptions = {},
-): Promise<{ downloaded: boolean }> {
-  if ((await readMarker(destination)) === manifest.bundle.sha256) return { downloaded: false };
+): Promise<{ source: BundleSource }> {
+  if ((await readMarker(destination)) === manifest.bundle.sha256) return { source: 'cached' };
 
   const expect: BundleExpectations = {
     sha256: manifest.bundle.sha256,
@@ -195,7 +198,7 @@ export async function ensureBundle(
   const location = resolveAgainst(manifest.bundle.url, manifestLocation);
   if (!isRemote(location)) {
     await extractBundle(toLocalPath(location), destination, expect);
-    return { downloaded: false };
+    return { source: 'local' };
   }
 
   await mkdir(dirname(destination), { recursive: true });
@@ -206,5 +209,5 @@ export async function ensureBundle(
   } finally {
     await rm(temp, { force: true });
   }
-  return { downloaded: true };
+  return { source: 'downloaded' };
 }

@@ -1,10 +1,30 @@
 #!/usr/bin/env node
+import { readFile } from 'node:fs/promises';
 import { render } from 'ink';
 import meow from 'meow';
-import { App, exitCodeFor } from './app.js';
-import { COMMANDS } from './commands.js';
+import type { ReactElement } from 'react';
+import { Overview } from './app.js';
+import { COMMANDS, findCommand } from './commands.js';
+import { DoctorCommand } from './commands/doctor.js';
+import { expandPath } from './commands/install-questions.js';
+import { InstallCommand } from './commands/install.js';
+import {
+  BackupCommand,
+  ConfigGetCommand,
+  ConfigSetCommand,
+  LifecycleCommand,
+  RestoreCommand,
+  StatusCommand,
+  UninstallCommand,
+  UpgradeCommand,
+} from './commands/stack.js';
+import { KoonjError } from './core/errors.js';
+import { defaultDeps, type Deps } from './core/ops/context.js';
+import type { InstallConfigInput } from './core/ops/install.js';
+import { suggestPort } from './core/system/system.js';
+import { configEditCommand, configJsonCommand, logsCommand, openCommand, printError, statusJsonCommand } from './plain.js';
 
-const width = Math.max(...COMMANDS.map((command) => command.name.length)) + 4;
+const width = Math.max(...COMMANDS.map((command) => command.usage.length)) + 3;
 
 const cli = meow(
   `
@@ -12,23 +32,172 @@ const cli = meow(
     $ koonj <command> [options]
 
   Commands
-${COMMANDS.map((command) => `    ${command.name.padEnd(width)}${command.summary}`).join('\n')}
+${COMMANDS.map((command) => `    ${command.usage.padEnd(width)}${command.summary}`).join('\n')}
 
-  Options
-    --help       Show this help
-    --version    Show the CLI version
+  Install options
+    --yes, -y              Don't ask questions; use flags and defaults
+    --config <file>        Read install settings from a JSON file
+    --host <name>          Hostname or IP browsers use (default localhost)
+    --ui-port <port>       Console port (default 80, or a free alternative)
+    --data-dir <path>      Folder Koonj catalogs files from (default ~/.koonj/data)
+    --openobserve <email>  Include OpenObserve, with this admin email
+    --release <version>    Koonj release to install or upgrade to (default latest)
+    --manifest <url|path>  Use this release manifest instead of looking one up
+
+  Other options
+    --json                 Machine-readable output (status, config get)
+    --reveal               Show secrets (config get)
+    --no-apply             Save a config change without restarting services
+    --follow, -f           Keep streaming logs
+    --tail <n>             Number of log lines to show
+    --no-backup            Skip the backup before an upgrade
+    --force                Re-apply the current release (upgrade)
+    --allow-downgrade      Allow upgrading to an older release
+    --purge                Also delete data and settings (uninstall)
+
+  Examples
+    $ koonj install
+    $ koonj install --yes --host koonj.lan --ui-port 8080
+    $ koonj config set ports.ui 8080
+    $ koonj logs -f koonj-server
 
   Environment
-    KOONJ_HOME           Where Koonj is installed (default ~/.koonj)
-    KOONJ_RELEASES_URL   Where release manifests are downloaded from
+    KOONJ_HOME             Where Koonj is installed (default ~/.koonj)
+    KOONJ_RELEASES_URL     Where release manifests are downloaded from
+    KOONJ_PROJECT_NAME     Docker Compose project name (default koonj)
 `,
   {
     importMeta: import.meta,
-    flags: {},
+    flags: {
+      yes: { type: 'boolean', shortFlag: 'y', default: false },
+      config: { type: 'string' },
+      host: { type: 'string' },
+      uiPort: { type: 'number' },
+      dataDir: { type: 'string' },
+      openobserve: { type: 'string' },
+      release: { type: 'string' },
+      manifest: { type: 'string' },
+      json: { type: 'boolean', default: false },
+      reveal: { type: 'boolean', default: false },
+      apply: { type: 'boolean', default: true },
+      follow: { type: 'boolean', shortFlag: 'f', default: false },
+      tail: { type: 'number' },
+      backup: { type: 'boolean', default: true },
+      force: { type: 'boolean', default: false },
+      allowDowngrade: { type: 'boolean', default: false },
+      purge: { type: 'boolean', default: false },
+    },
   },
 );
 
-const [command] = cli.input;
-const { waitUntilExit } = render(<App command={command} version={cli.pkg.version ?? '0.0.0'} />);
-await waitUntilExit();
-process.exitCode = exitCodeFor(command);
+type Flags = typeof cli.flags;
+
+const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+
+function requireInteractive(what: string): void {
+  if (!interactive) throw new KoonjError(`${what} needs an interactive terminal.`, 'Pass --yes to run without prompts.');
+}
+
+/** Builds a non-interactive install config from --config and flags (flags win). */
+async function presetConfig(flags: Flags, deps: Deps): Promise<{ config: InstallConfigInput; smtpPassword?: string }> {
+  let file: Partial<InstallConfigInput> & { smtpPassword?: string } = {};
+  if (flags.config) {
+    try {
+      file = JSON.parse(await readFile(expandPath(flags.config), 'utf8')) as typeof file;
+    } catch (error) {
+      throw new KoonjError(`Could not read ${flags.config} as JSON.`, undefined, { cause: error });
+    }
+  }
+  const { smtpPassword, ...fromFile } = file;
+  const uiPort = flags.uiPort ?? fromFile.ports?.ui ?? (await suggestPort(80, [8080, 8000, 8888, 18080]));
+  const config: InstallConfigInput = {
+    ...fromFile,
+    host: flags.host ?? fromFile.host ?? 'localhost',
+    ports: { ...fromFile.ports, ui: uiPort },
+    dataDir: expandPath(flags.dataDir ?? fromFile.dataDir ?? deps.paths.defaultDataDir),
+    ...(flags.openobserve !== undefined && { observability: { enabled: true, rootEmail: flags.openobserve } }),
+  };
+  return smtpPassword === undefined ? { config } : { config, smtpPassword };
+}
+
+async function inkElement(command: string, args: string[], flags: Flags, deps: Deps): Promise<ReactElement | number> {
+  const release = flags.release === undefined ? {} : { release: flags.release };
+  const manifest = flags.manifest === undefined ? {} : { manifest: flags.manifest };
+  switch (command) {
+    case 'doctor':
+      return <DoctorCommand deps={deps} />;
+    case 'install': {
+      if (flags.yes || flags.config || !interactive) {
+        const preset = await presetConfig(flags, deps);
+        return <InstallCommand deps={deps} preset={preset.config} {...(preset.smtpPassword !== undefined && { smtpPassword: preset.smtpPassword })} {...release} {...manifest} />;
+      }
+      return <InstallCommand deps={deps} {...release} {...manifest} />;
+    }
+    case 'start':
+    case 'stop':
+    case 'restart':
+      return <LifecycleCommand deps={deps} action={command} />;
+    case 'status':
+      return flags.json ? statusJsonCommand(deps) : <StatusCommand deps={deps} />;
+    case 'logs':
+      return logsCommand(deps, args, { follow: flags.follow, ...(flags.tail !== undefined && { tail: flags.tail }) });
+    case 'open':
+      return openCommand(deps);
+    case 'config': {
+      const [sub = 'get', key, ...rest] = args;
+      if (sub === 'get') {
+        return flags.json ? configJsonCommand(deps, key, flags.reveal) : <ConfigGetCommand deps={deps} {...(key !== undefined && { keyName: key })} reveal={flags.reveal} />;
+      }
+      if (sub === 'set') {
+        if (key === undefined || rest.length === 0) throw new KoonjError('Usage: koonj config set <setting> <value>', 'Use "" for an empty value.');
+        return <ConfigSetCommand deps={deps} keyName={key} value={rest.join(' ')} apply={flags.apply} />;
+      }
+      if (sub === 'edit') return configEditCommand(deps);
+      throw new KoonjError(`Unknown config command: ${sub}`, 'Use koonj config get, set or edit.');
+    }
+    case 'upgrade':
+      if (!flags.yes) requireInteractive('Upgrading');
+      return (
+        <UpgradeCommand
+          deps={deps}
+          yes={flags.yes}
+          options={{ ...release, ...manifest, skipBackup: !flags.backup, force: flags.force, allowDowngrade: flags.allowDowngrade }}
+        />
+      );
+    case 'backup':
+      return <BackupCommand deps={deps} />;
+    case 'restore':
+      if (!flags.yes) requireInteractive('Restoring');
+      return <RestoreCommand deps={deps} yes={flags.yes} {...(args[0] !== undefined && { file: expandPath(args[0]) })} />;
+    case 'uninstall':
+      if (!flags.yes) requireInteractive('Uninstalling');
+      return <UninstallCommand deps={deps} purge={flags.purge} yes={flags.yes} />;
+    default:
+      throw new Error(`unhandled command ${command}`);
+  }
+}
+
+async function main(): Promise<void> {
+  const [command, ...args] = cli.input;
+  const version = cli.pkg.version ?? '0.0.0';
+  const deps = defaultDeps();
+
+  let element: ReactElement | number;
+  if (command === undefined || !findCommand(command)) {
+    element = <Overview version={version} {...(command !== undefined && { unknown: command })} />;
+  } else {
+    element = await inkElement(command, args, cli.flags, deps);
+  }
+
+  if (typeof element === 'number') {
+    process.exitCode = element;
+    return;
+  }
+  const app = render(element);
+  await app.waitUntilExit();
+}
+
+main().catch((error: unknown) => {
+  printError(error);
+  process.exitCode = 1;
+});
