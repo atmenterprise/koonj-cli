@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import * as tar from 'tar';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
@@ -76,7 +76,7 @@ describe('release URLs', () => {
 
   it('resolves relative bundle URLs against the manifest location', () => {
     expect(resolveAgainst('b.tar.gz', 'https://x.test/r/1.2.3/manifest.json')).toBe('https://x.test/r/1.2.3/b.tar.gz');
-    expect(resolveAgainst('b.tar.gz', '/tmp/rel/manifest.json')).toBe('/tmp/rel/b.tar.gz');
+    expect(resolveAgainst('b.tar.gz', '/tmp/rel/manifest.json')).toBe(resolve('/tmp/rel', 'b.tar.gz'));
     expect(resolveAgainst('https://cdn.test/b.tar.gz', '/tmp/rel/manifest.json')).toBe('https://cdn.test/b.tar.gz');
   });
 });

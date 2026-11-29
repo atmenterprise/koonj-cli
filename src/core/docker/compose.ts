@@ -1,5 +1,6 @@
 import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
+import { diagnose, type DiagnoseContext } from '../diagnose.js';
 import { KoonjError } from '../errors.js';
 import { withDefaultRunners, type LineHandler, type RunResult, type Runners } from '../exec.js';
 
@@ -14,6 +15,21 @@ export interface ComposeProject {
   profiles: readonly string[];
   /** Env file used for variable interpolation. Defaults to `<directory>/.env`. */
   envFile?: string;
+  /** Lets failures name the setting behind a busy port. */
+  diagnoseContext?: DiagnoseContext;
+}
+
+/** A failed compose command. `output` keeps Docker's own text for further diagnosis. */
+export class ComposeError extends KoonjError {
+  override readonly name = 'ComposeError';
+  constructor(
+    message: string,
+    hint: string | undefined,
+    readonly output: string,
+    details: readonly string[] = [],
+  ) {
+    super(message, hint, { details });
+  }
 }
 
 const PsEntrySchema = z
@@ -135,12 +151,12 @@ export class Compose {
 
   private async exec(subcommand: readonly string[], action: string): Promise<RunResult> {
     const result = await this.runners.run('docker', this.args(subcommand), { cwd: this.project.directory });
-    return ensureOk(result, action);
+    return ensureOk(result, action, this.project.diagnoseContext);
   }
 
   private async execStreaming(subcommand: readonly string[], action: string, onLine: LineHandler): Promise<RunResult> {
     const result = await this.runners.stream('docker', this.args(subcommand), onLine, { cwd: this.project.directory });
-    return ensureOk(result, action);
+    return ensureOk(result, action, this.project.diagnoseContext);
   }
 
   /** Validates the compose files and env file together without starting anything. */
@@ -200,7 +216,16 @@ export class Compose {
       cwd: this.project.directory,
       ...files,
     });
-    ensureOk(result, action);
+    ensureOk(result, action, this.project.diagnoseContext);
+  }
+
+  /** The last `lines` log lines of a service, captured (for error reports). Never throws. */
+  async tail(service: string, lines = 20): Promise<string[]> {
+    const result = await this.runners.run('docker', this.args(['logs', '--no-color', '--no-log-prefix', '--tail', String(lines), service]), {
+      cwd: this.project.directory,
+      timeoutMs: 15_000,
+    });
+    return `${result.stdout}\n${result.stderr}`.split('\n').map((line) => line.trimEnd()).filter(Boolean).slice(-lines);
   }
 
   /** Streams logs straight to this terminal. Resolves with the exit code. */
@@ -217,13 +242,17 @@ function lines(text: string): string[] {
   return text.split('\n').map((line) => line.trim()).filter(Boolean);
 }
 
-function ensureOk(result: RunResult, action: string): RunResult {
+function ensureOk(result: RunResult, action: string, context: DiagnoseContext = {}): RunResult {
   if (result.notFound) {
-    throw new KoonjError('Docker is not installed or not on PATH.', 'Run `koonj doctor` to check your setup.');
+    throw new KoonjError('Docker is not installed or not on PATH.', 'Install Docker Desktop or Docker Engine, then run `koonj doctor`.');
   }
   if (result.exitCode !== 0) {
-    const detail = result.stderr.trim().split('\n').slice(-8).join('\n');
-    throw new KoonjError(`docker compose failed to ${action}.${detail ? `\n${detail}` : ''}`);
+    const output = `${result.stderr}\n${result.stdout}`.trim();
+    const known = diagnose(output, context);
+    if (known) throw new ComposeError(known.message, known.hint, output);
+    // Unrecognised: show Docker's own last lines, de-duplicated (pull errors repeat per image).
+    const lines = [...new Set(result.stderr.trim().split('\n').map((line) => line.trim()).filter(Boolean))].slice(-6);
+    throw new ComposeError(`docker compose failed to ${action}.`, undefined, output, lines);
   }
   return result;
 }

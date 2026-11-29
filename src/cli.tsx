@@ -1,6 +1,6 @@
-#!/usr/bin/env node
 import { readFile } from 'node:fs/promises';
 import { render } from 'ink';
+import isInCi from 'is-in-ci';
 import meow from 'meow';
 import type { ReactElement } from 'react';
 import { Overview } from './app.js';
@@ -22,7 +22,17 @@ import { KoonjError } from './core/errors.js';
 import { defaultDeps, type Deps } from './core/ops/context.js';
 import type { InstallConfigInput } from './core/ops/install.js';
 import { suggestPort } from './core/system/system.js';
-import { configEditCommand, configJsonCommand, logsCommand, openCommand, printError, statusJsonCommand } from './plain.js';
+import { UiProvider, type UiEnvironment } from './ui/components.js';
+import {
+  configEditCommand,
+  configJsonCommand,
+  doctorJsonCommand,
+  logsCommand,
+  mountCommand,
+  openCommand,
+  printError,
+  statusJsonCommand,
+} from './plain.js';
 
 const width = Math.max(...COMMANDS.map((command) => command.usage.length)) + 3;
 
@@ -45,7 +55,7 @@ ${COMMANDS.map((command) => `    ${command.usage.padEnd(width)}${command.summary
     --manifest <url|path>  Use this release manifest instead of looking one up
 
   Other options
-    --json                 Machine-readable output (status, config get)
+    --json                 Machine-readable output (doctor, status, config get)
     --reveal               Show secrets (config get)
     --no-apply             Save a config change without restarting services
     --follow, -f           Keep streaming logs
@@ -54,6 +64,8 @@ ${COMMANDS.map((command) => `    ${command.usage.padEnd(width)}${command.summary
     --force                Re-apply the current release (upgrade)
     --allow-downgrade      Allow upgrading to an older release
     --purge                Also delete data and settings (uninstall)
+    --mount-point <path>   Where to mount the catalog (mount; default ~/Koonj, or K:\\ on Windows)
+    --no-color             Plain text without colours (NO_COLOR=1 works too)
 
   Examples
     $ koonj install
@@ -65,6 +77,11 @@ ${COMMANDS.map((command) => `    ${command.usage.padEnd(width)}${command.summary
     KOONJ_HOME             Where Koonj is installed (default ~/.koonj)
     KOONJ_RELEASES_URL     Where release manifests are downloaded from
     KOONJ_PROJECT_NAME     Docker Compose project name (default koonj)
+    KOONJ_DEBUG            Show stack traces for unexpected errors
+    CI                     When set, never prompt and print plain progress lines
+
+  Exit codes
+    0 success · 1 failure · 2 unknown command · 3 Koonj is not fully running (status)
 `,
   {
     importMeta: import.meta,
@@ -86,16 +103,24 @@ ${COMMANDS.map((command) => `    ${command.usage.padEnd(width)}${command.summary
       force: { type: 'boolean', default: false },
       allowDowngrade: { type: 'boolean', default: false },
       purge: { type: 'boolean', default: false },
+      mountPoint: { type: 'string' },
     },
   },
 );
 
 type Flags = typeof cli.flags;
 
-const interactive = Boolean(process.stdin.isTTY && process.stdout.isTTY);
+/**
+ * One decision for the whole run. In CI or with piped output there are no
+ * prompts and progress is printed as plain lines instead of redrawn.
+ */
+const ui: UiEnvironment = {
+  liveOutput: Boolean(process.stdout.isTTY) && !isInCi,
+  canPrompt: Boolean(process.stdin.isTTY && process.stdout.isTTY) && !isInCi,
+};
 
 function requireInteractive(what: string): void {
-  if (!interactive) throw new KoonjError(`${what} needs an interactive terminal.`, 'Pass --yes to run without prompts.');
+  if (!ui.canPrompt) throw new KoonjError(`${what} asks for confirmation, but this is not an interactive terminal.`, 'Pass --yes to confirm in advance.');
 }
 
 /** Builds a non-interactive install config from --config and flags (flags win). */
@@ -125,9 +150,9 @@ async function inkElement(command: string, args: string[], flags: Flags, deps: D
   const manifest = flags.manifest === undefined ? {} : { manifest: flags.manifest };
   switch (command) {
     case 'doctor':
-      return <DoctorCommand deps={deps} />;
+      return flags.json ? doctorJsonCommand(deps) : <DoctorCommand deps={deps} />;
     case 'install': {
-      if (flags.yes || flags.config || !interactive) {
+      if (flags.yes || flags.config || !ui.canPrompt) {
         const preset = await presetConfig(flags, deps);
         return <InstallCommand deps={deps} preset={preset.config} {...(preset.smtpPassword !== undefined && { smtpPassword: preset.smtpPassword })} {...release} {...manifest} />;
       }
@@ -143,6 +168,8 @@ async function inkElement(command: string, args: string[], flags: Flags, deps: D
       return logsCommand(deps, args, { follow: flags.follow, ...(flags.tail !== undefined && { tail: flags.tail }) });
     case 'open':
       return openCommand(deps);
+    case 'mount':
+      return mountCommand(deps, flags.mountPoint === undefined ? undefined : expandPath(flags.mountPoint));
     case 'config': {
       const [sub = 'get', key, ...rest] = args;
       if (sub === 'get') {
@@ -193,11 +220,13 @@ async function main(): Promise<void> {
     process.exitCode = element;
     return;
   }
-  const app = render(element);
+  const app = render(<UiProvider value={ui}>{element}</UiProvider>, { interactive: ui.liveOutput });
   await app.waitUntilExit();
 }
 
-main().catch((error: unknown) => {
-  printError(error);
-  process.exitCode = 1;
-});
+export function run(): Promise<void> {
+  return main().catch((error: unknown) => {
+    printError(error);
+    process.exitCode = 1;
+  });
+}

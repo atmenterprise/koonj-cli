@@ -13,6 +13,7 @@ export const COMMANDS: readonly CommandInfo[] = [
   { name: 'status', usage: 'status', summary: 'Show the health of each service' },
   { name: 'logs', usage: 'logs [service…]', summary: 'Show service logs' },
   { name: 'open', usage: 'open', summary: 'Open the Koonj console in your browser' },
+  { name: 'mount', usage: 'mount', summary: 'Mount the catalog as a drive or folder on this computer' },
   { name: 'config', usage: 'config get|set|edit', summary: 'View or change the configuration' },
   { name: 'upgrade', usage: 'upgrade', summary: 'Upgrade to a newer Koonj release' },
   { name: 'backup', usage: 'backup', summary: 'Back up the databases and configuration' },

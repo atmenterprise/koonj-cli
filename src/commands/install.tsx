@@ -5,7 +5,8 @@ import type { Deps } from '../core/ops/context.js';
 import { install, type InstallConfigInput, type InstallResult } from '../core/ops/install.js';
 import { suggestPort } from '../core/system/system.js';
 import { readState } from '../core/state/state.js';
-import { Confirm, ErrorView, Heading, KeyValues, TaskList, useFinish, useOperation } from '../ui/components.js';
+import { MASK } from '../core/redact.js';
+import { Confirm, ErrorView, Heading, KeyValues, TaskList, useFinish, useOperation, useUi } from '../ui/components.js';
 import { Wizard, type Answers } from '../ui/wizard.js';
 import { answersToConfig, installQuestions, smtpPassword, type WizardDefaults } from './install-questions.js';
 
@@ -19,6 +20,8 @@ export interface InstallProps {
 }
 
 export function InstallSummary({ result }: { result: InstallResult }) {
+  // Passwords go to the screen only in a live terminal, never into CI or piped logs.
+  const showSecrets = useUi().liveOutput;
   return (
     <Box flexDirection="column" marginTop={1}>
       <Text color="green" bold>
@@ -32,13 +35,21 @@ export function InstallSummary({ result }: { result: InstallResult }) {
           ]}
         />
       </Box>
-      {result.users.length > 0 ? (
+      {result.users.length > 0 && showSecrets ? (
         <Box flexDirection="column" marginTop={1}>
           <Text bold>Sign-in accounts</Text>
-          <Text dimColor>These passwords are shown only once. Save them in a password manager.</Text>
+          <Text dimColor>Default passwords were replaced. Save these in a password manager.</Text>
           <Box marginTop={1}>
             <KeyValues entries={result.users.map((user) => [user.username, user.password])} />
           </Box>
+        </Box>
+      ) : null}
+      {result.credentialsFile ? (
+        <Box marginTop={showSecrets ? 0 : 1}>
+          <Text dimColor>
+            {showSecrets ? 'Also saved to ' : 'Sign-in accounts and their new passwords are in '}
+            {result.credentialsFile} (readable only by you).
+          </Text>
         </Box>
       ) : null}
       {result.warnings.length > 0 ? (
@@ -58,7 +69,7 @@ export function InstallSummary({ result }: { result: InstallResult }) {
   );
 }
 
-function Review({ config, onAnswer }: { config: InstallConfigInput; onAnswer: (yes: boolean) => void }) {
+function Review({ config, password, onAnswer }: { config: InstallConfigInput; password: string | undefined; onAnswer: (yes: boolean) => void }) {
   const entries: [string, string][] = [
     ['Host', config.host ?? 'localhost'],
     ['Console port', String(config.ports?.ui ?? 80)],
@@ -66,6 +77,7 @@ function Review({ config, onAnswer }: { config: InstallConfigInput; onAnswer: (y
     ['OpenObserve', config.observability?.enabled ? `yes (${config.observability.rootEmail})` : 'no'],
     ['Email (SMTP)', config.smtp ? `${config.smtp.host}:${config.smtp.port ?? 587}` : 'not now'],
   ];
+  if (config.smtp && password) entries.push(['SMTP password', MASK]);
   if (config.fuse?.enabled) entries.push(['FUSE gateway', config.fuse.smb ? 'yes, with SMB' : 'yes']);
   return (
     <Box flexDirection="column" marginTop={1}>
@@ -81,7 +93,7 @@ function Review({ config, onAnswer }: { config: InstallConfigInput; onAnswer: (y
 
 function Runner({ props, config, password }: { props: InstallProps; config: InstallConfigInput; password: string | undefined }) {
   const finish = useFinish();
-  const { rows, state } = useOperation((emit) =>
+  const { tasks, state } = useOperation((emit) =>
     install(
       {
         config,
@@ -100,7 +112,7 @@ function Runner({ props, config, password }: { props: InstallProps; config: Inst
 
   return (
     <Box flexDirection="column" marginTop={1}>
-      <TaskList rows={rows} />
+      <TaskList tasks={tasks} />
       {state.status === 'done' ? <InstallSummary result={state.result} /> : null}
       {state.status === 'error' ? <ErrorView error={state.error} /> : null}
     </Box>
@@ -157,6 +169,7 @@ export function InstallCommand(props: InstallProps) {
       {phase.name === 'review' ? (
         <Review
           config={answersToConfig(phase.answers)}
+          password={smtpPassword(phase.answers)}
           onAnswer={(yes) =>
             setPhase(yes ? { name: 'installing', config: answersToConfig(phase.answers), password: smtpPassword(phase.answers) } : { name: 'cancelled' })
           }

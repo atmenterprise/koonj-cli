@@ -3,6 +3,9 @@ import { deriveEnv, isSecretKey, uiUrl } from '../config/derive.js';
 import type { KoonjConfig } from '../config/schema.js';
 import { completeSecrets } from '../config/secrets.js';
 import { KoonjError } from '../errors.js';
+import { MASK, isSensitiveKey } from '../redact.js';
+
+export { MASK };
 import { writeState } from '../state/state.js';
 import { task, type Emit } from '../tasks.js';
 import { composeFor, isRunning, keycloakAdminFor, loadInstallation, type Deps } from './context.js';
@@ -48,7 +51,6 @@ export function managedEnvKeys(config: KoonjConfig): Set<string> {
   return new Set([...Object.keys(deriveEnv(maximal, secrets)), 'KOONJ_AGENT_CLIENT_SECRET']);
 }
 
-export const MASK = '••••••••';
 
 export interface ConfigEntry {
   key: string;
@@ -76,7 +78,7 @@ export async function getConfig(deps: Deps, key?: string, reveal = false): Promi
   }
   if (/^[A-Z][A-Z0-9_]*$/.test(key)) {
     if (!(key in install.env)) throw new KoonjError(`${key} is not set in .env.`);
-    const secret = isSecretKey(key) || /PASSWORD|SECRET|AUTHORIZATION/.test(key);
+    const secret = isSecretKey(key) || isSensitiveKey(key);
     return [{ key, value: show(install.env[key] ?? '', secret), secret }];
   }
   if (key === 'smtp.password') return [{ key, value: show(install.env.KOONJ_MAIL_PASSWORD ?? '', true), secret: true }];
@@ -157,7 +159,7 @@ export async function setConfig(deps: Deps, key: string, raw: string): Promise<S
   if (!spec) throw new KoonjError(`Unknown setting: ${key}`, `Settings: ${Object.keys(CONFIG_KEYS).join(', ')}`);
   const next = parseConfig(setPath(install.config, key, parseValue(key, spec.kind, raw)) as KoonjConfig);
   if (next.fuse.enabled && deps.platform !== 'linux') {
-    throw new KoonjError('The FUSE and SMB gateways need a Linux Docker host.');
+    throw new KoonjError('The FUSE and SMB gateways need a Linux Docker host.', 'To use the catalog as a drive or folder on this computer, run `koonj mount`.');
   }
 
   const secrets = completeSecrets(next, install.secrets);

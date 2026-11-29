@@ -7,6 +7,7 @@ import { Compose } from '../docker/compose.js';
 import { KoonjError } from '../errors.js';
 import { isNodeError } from '../fs.js';
 import { KeycloakAdmin } from '../keycloak.js';
+import { registerEnvSecrets } from '../redact.js';
 import { defaultRunners, type Runners } from '../exec.js';
 import { koonjPaths, type KoonjPaths } from '../state/paths.js';
 import { readState, type KoonjState } from '../state/state.js';
@@ -40,8 +41,21 @@ export function projectName(env: NodeJS.ProcessEnv): string {
 
 export function composeFor(config: KoonjConfig, deps: Deps): Compose {
   const { files, profiles } = composeLayout(config);
+  const portSettings: Record<number, string> = {
+    [config.ports.ui]: 'ports.ui',
+    [config.ports.keycloak]: 'ports.keycloak',
+    [config.ports.postgres]: 'ports.postgres',
+    ...(config.observability.enabled && { [config.ports.openobserve]: 'ports.openobserve' }),
+  };
   return new Compose(
-    { directory: deps.paths.deploymentDir, name: projectName(deps.env), files, profiles, envFile: deps.paths.envFile },
+    {
+      directory: deps.paths.deploymentDir,
+      name: projectName(deps.env),
+      files,
+      profiles,
+      envFile: deps.paths.envFile,
+      diagnoseContext: { portSettings, platform: deps.platform },
+    },
     deps.runners,
   );
 }
@@ -77,6 +91,7 @@ export async function loadInstallation(deps: Deps): Promise<Installation> {
     throw new KoonjError(`${deps.paths.envFile} is missing.`, 'Restore it from a backup, or run `koonj uninstall` and install again.');
   }
   const env = envToRecord(envDoc);
+  registerEnvSecrets(env);
   return { state, config: state.config, envDoc, env, secrets: secretsFromEnv(env), compose: composeFor(state.config, deps) };
 }
 

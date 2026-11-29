@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { render } from 'ink-testing-library';
 import { describe, expect, it, vi } from 'vitest';
 import { Overview } from '../src/app.js';
@@ -65,7 +66,7 @@ describe('install questions', () => {
   });
 
   it('expands ~ in paths', () => {
-    expect(expandPath('~/data', '/home/u')).toBe('/home/u/data');
+    expect(expandPath('~/data', '/home/u')).toBe(join('/home/u', 'data'));
     expect(expandPath('/abs', '/home/u')).toBe('/abs');
   });
 });

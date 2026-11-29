@@ -22,6 +22,15 @@ export function isSecretKey(key: string): boolean {
   return key in SECRET_ENV_KEYS;
 }
 
+/**
+ * A host path as Docker Desktop wants it in a bind mount. Windows paths get
+ * forward slashes (`C:/Users/me/koonj`): Compose accepts them, and they avoid
+ * backslash escaping in .env and YAML. Other paths are returned unchanged.
+ */
+export function dockerHostPath(path: string): string {
+  return /^[A-Za-z]:[\\/]/.test(path) || path.startsWith('\\\\') ? path.replace(/\\/g, '/') : path;
+}
+
 const LOOPBACK_HOSTS = new Set(['localhost', '127.0.0.1', '::1']);
 
 function isLoopback(url: string): boolean {
@@ -87,7 +96,7 @@ export function deriveEnv(config: KoonjConfig, secrets: Secrets): Record<string,
 
     KOONJ_RABBITMQ_PASSWORD: secrets.rabbitmqPassword,
 
-    KOONJ_DATA_MOUNT: config.dataDir,
+    KOONJ_DATA_MOUNT: dockerHostPath(config.dataDir),
   };
 
   if (config.observability.enabled) {
@@ -116,8 +125,8 @@ export function deriveEnv(config: KoonjConfig, secrets: Secrets): Record<string,
 
   if (config.fuse.enabled) {
     // KOONJ_DATA_MOUNT doubles as the FUSE backing directory.
-    env.KOONJ_FUSE_BACKING_DIR = config.dataDir;
-    env.KOONJ_FUSE_MOUNT_POINT = config.fuse.mountPoint;
+    env.KOONJ_FUSE_BACKING_DIR = dockerHostPath(config.dataDir);
+    env.KOONJ_FUSE_MOUNT_POINT = dockerHostPath(config.fuse.mountPoint);
     if (config.fuse.smb) env.KOONJ_SMB_PASSWORD = secrets.smbPassword ?? '';
   }
 

@@ -1,3 +1,4 @@
+import { diagnose } from '../diagnose.js';
 import semver from 'semver';
 import { defaultRunner, type Runner } from '../exec.js';
 
@@ -86,11 +87,14 @@ export function checkDocker(info: DockerInfo, requirements: DockerRequirements):
   results.push({ id: 'docker-cli', ok: true, message: `Docker CLI ${info.clientVersion}` });
 
   if (!info.serverVersion) {
+    // Docker's own wording ("failed to connect to the docker API at unix:///…") only helps when it is unusual.
+    const known = info.daemonError ? diagnose(info.daemonError) : null;
+    const notRunning = known === null ? info.daemonError === null : known.message === 'Docker is not running.';
     results.push({
       id: 'docker-daemon',
       ok: false,
-      message: `Docker is installed but not running. ${info.daemonError ?? ''}`.trim(),
-      hint: 'Start Docker Desktop, or run `sudo systemctl start docker` on Linux.',
+      message: notRunning ? 'Docker is installed but not running.' : (known?.message ?? `Docker is installed but not reachable: ${info.daemonError}`),
+      hint: notRunning || !known ? 'Start Docker Desktop, or run `sudo systemctl start docker` on Linux.' : known.hint,
     });
   } else {
     results.push({ id: 'docker-daemon', ok: true, message: `Docker Engine ${info.serverVersion} is running` });

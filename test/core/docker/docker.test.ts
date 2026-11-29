@@ -1,3 +1,4 @@
+import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { Compose, parsePs } from '../../../src/core/docker/compose.js';
 import { checkDocker, detectDocker, type DockerInfo } from '../../../src/core/docker/detect.js';
@@ -74,13 +75,14 @@ describe('Compose', () => {
   };
 
   it('passes the same project, env file, files and profiles to every command', () => {
+    const dir = '/home/u/.koonj/deployment';
     expect(new Compose(project).args(['ps'])).toEqual([
       'compose',
-      '--project-directory', '/home/u/.koonj/deployment',
+      '--project-directory', dir,
       '--project-name', 'koonj',
-      '--env-file', '/home/u/.koonj/deployment/.env',
-      '--file', '/home/u/.koonj/deployment/docker-compose.yml',
-      '--file', '/home/u/.koonj/deployment/docker-compose.otel.yml',
+      '--env-file', join(dir, '.env'),
+      '--file', join(dir, 'docker-compose.yml'),
+      '--file', join(dir, 'docker-compose.otel.yml'),
       '--profile', 'fuse',
       'ps',
     ]);
@@ -105,6 +107,20 @@ describe('Compose', () => {
     const failing: Runner = async () => ({ exitCode: 1, stdout: '', stderr: 'line1\nrequired variable KOONJ_DB_PASSWORD is missing', notFound: false });
     const error = await new Compose(project, { run: failing }).validate().catch((e: unknown) => e);
     expect(error).toBeInstanceOf(KoonjError);
-    expect((error as Error).message).toMatch(/validate the configuration[\s\S]*KOONJ_DB_PASSWORD/);
+    expect((error as KoonjError).message).toBe('docker compose failed to validate the configuration.');
+    expect((error as KoonjError).details).toEqual(['line1', 'required variable KOONJ_DB_PASSWORD is missing']);
+  });
+
+  it('explains a recognised failure instead of echoing Docker', async () => {
+    const failing: Runner = async () => ({
+      exitCode: 1,
+      stdout: '',
+      stderr: 'Error response from daemon: Bind for 0.0.0.0:8180 failed: port is already allocated',
+      notFound: false,
+    });
+    const compose = new Compose({ ...project, diagnoseContext: { portSettings: { 8180: 'ports.keycloak' } } }, { stream: async () => failing('', []) });
+    const error = (await compose.up().catch((e: unknown) => e)) as KoonjError;
+    expect(error.message).toBe('Port 8180 is already in use by another program.');
+    expect(error.hint).toBe('Stop the other program, or move Koonj: koonj config set ports.keycloak <free port>');
   });
 });

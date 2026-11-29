@@ -1,8 +1,6 @@
 import { Box, Text } from 'ink';
-import { isRunning, type Deps } from '../core/ops/context.js';
-import { failures, runDoctor, type Check } from '../core/ops/doctor.js';
-import { readState } from '../core/state/state.js';
-import { composeFor } from '../core/ops/context.js';
+import type { Deps } from '../core/ops/context.js';
+import { doctorChecks, failures, type Check } from '../core/ops/doctor.js';
 import { ErrorView, Heading, useFinish, useOperation } from '../ui/components.js';
 import { useEffect } from 'react';
 
@@ -25,13 +23,6 @@ export function CheckList({ checks }: { checks: readonly Check[] }) {
       ))}
     </Box>
   );
-}
-
-export async function doctorChecks(deps: Deps): Promise<Check[]> {
-  const state = await readState(deps.paths.stateFile).catch(() => null);
-  if (!state) return runDoctor(deps);
-  const running = await isRunning(composeFor(state.config, deps));
-  return runDoctor(deps, { config: state.config, stackRunning: running });
 }
 
 export function DoctorCommand({ deps }: { deps: Deps }) {

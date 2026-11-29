@@ -4,7 +4,7 @@ import type { ServiceStatus } from '../docker/compose.js';
 import { task, type Emit } from '../tasks.js';
 import { loadInstallation, type Deps, type Installation } from './context.js';
 import { previousDeploymentDir } from './deployment.js';
-import { startStack } from './install.js';
+import { credentialsPath, startStack } from './install.js';
 
 export async function start(deps: Deps, emit: Emit): Promise<Installation> {
   const install = await loadInstallation(deps);
@@ -98,6 +98,8 @@ export async function uninstall(deps: Deps, emit: Emit, options: UninstallOption
       await rm(paths.deploymentDir, { recursive: true, force: true });
       await rm(previousDeploymentDir(paths), { recursive: true, force: true });
       await rm(paths.releasesDir, { recursive: true, force: true });
+      // Its accounts lived in the deleted Keycloak database.
+      await rm(credentialsPath(deps), { force: true });
     });
     removed.push('database and broker volumes', 'configuration and secrets', 'downloaded releases');
   } else {

@@ -55,19 +55,22 @@ export interface DockerResources {
   memoryBytes: number | null;
   architecture: string | null;
   operatingSystem: string | null;
+  /** linux, or windows when Docker Desktop is in Windows-containers mode. */
+  osType: string | null;
 }
 
 export async function dockerResources(run: Runner = defaultRunner): Promise<DockerResources> {
   const result = await run('docker', ['info', '--format', '{{json .}}'], { timeoutMs: 15_000 });
   try {
-    const info = JSON.parse(result.stdout) as { MemTotal?: number; Architecture?: string; OperatingSystem?: string };
+    const info = JSON.parse(result.stdout) as { MemTotal?: number; Architecture?: string; OperatingSystem?: string; OSType?: string };
     return {
       memoryBytes: typeof info.MemTotal === 'number' ? info.MemTotal : null,
       architecture: info.Architecture ?? null,
       operatingSystem: info.OperatingSystem ?? null,
+      osType: info.OSType ?? null,
     };
   } catch {
-    return { memoryBytes: null, architecture: null, operatingSystem: null };
+    return { memoryBytes: null, architecture: null, operatingSystem: null, osType: null };
   }
 }
 
@@ -86,11 +89,13 @@ export async function openUrl(
   platform: NodeJS.Platform = process.platform,
   interactive: InteractiveRunner = defaultInteractiveRunner,
 ): Promise<boolean> {
+  // On Windows, `cmd /c start` mangles URLs containing & or quotes; Start-Process does not.
+  // URLs reaching here are validated http(s) origins, so they contain no single quotes.
   const [file, args] =
     platform === 'darwin'
       ? ['open', [url]]
       : platform === 'win32'
-        ? ['cmd', ['/c', 'start', '""', url]]
+        ? ['powershell', ['-NoProfile', '-NonInteractive', '-Command', `Start-Process '${url.replace(/'/g, "''")}'`]]
         : ['xdg-open', [url]];
   return (await interactive(file, args)) === 0;
 }

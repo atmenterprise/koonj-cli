@@ -1,6 +1,6 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { koonjHome, koonjPaths } from '../../../src/core/state/paths.js';
 import { readState, writeState } from '../../../src/core/state/state.js';
@@ -15,14 +15,14 @@ afterEach(async () => {
 
 describe('paths', () => {
   it('defaults to ~/.koonj and honours KOONJ_HOME', () => {
-    expect(koonjHome({}, '/home/u')).toBe('/home/u/.koonj');
-    expect(koonjHome({ KOONJ_HOME: '/opt/koonj' }, '/home/u')).toBe('/opt/koonj');
+    expect(koonjHome({}, '/home/u')).toBe(join('/home/u', '.koonj'));
+    expect(koonjHome({ KOONJ_HOME: '/opt/koonj' }, '/home/u')).toBe(resolve('/opt/koonj'));
   });
 
   it('lays out the install directory', () => {
     const paths = koonjPaths('/opt/koonj');
-    expect(paths.envFile).toBe('/opt/koonj/deployment/.env');
-    expect(paths.release('1.2.3')).toBe('/opt/koonj/releases/1.2.3');
+    expect(paths.envFile).toBe(join('/opt/koonj', 'deployment', '.env'));
+    expect(paths.release('1.2.3')).toBe(join('/opt/koonj', 'releases', '1.2.3'));
     expect(() => paths.release('../etc')).toThrow(/Invalid version/);
   });
 });

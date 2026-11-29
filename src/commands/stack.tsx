@@ -15,7 +15,7 @@ import { Confirm, ErrorView, Heading, KeyValues, TaskList, useFinish, useOperati
 // ── start / stop / restart ────────────────────────────────────────────────────
 
 export function LifecycleCommand({ deps, action }: { deps: Deps; action: 'start' | 'stop' | 'restart' }) {
-  const { rows, state } = useOperationWithExit(async (emit) => {
+  const { tasks, state } = useOperationWithExit(async (emit) => {
     if (action === 'stop') {
       await stop(deps, emit);
       return null;
@@ -25,7 +25,7 @@ export function LifecycleCommand({ deps, action }: { deps: Deps; action: 'start'
   });
   return (
     <Box flexDirection="column">
-      <TaskList rows={rows} />
+      <TaskList tasks={tasks} />
       {state.status === 'done' && state.result ? (
         <Box marginTop={1}>
           <Text>
@@ -105,14 +105,14 @@ export function ConfigGetCommand({ deps, keyName, reveal }: { deps: Deps; keyNam
 }
 
 export function ConfigSetCommand({ deps, keyName, value, apply }: { deps: Deps; keyName: string; value: string; apply: boolean }) {
-  const { rows, state } = useOperationWithExit(async (emit) => {
+  const { tasks, state } = useOperationWithExit(async (emit) => {
     const result = await task(emit, 'set', `Save ${keyName}`, () => setConfig(deps, keyName, value));
     if (apply) await applyConfig(deps, emit);
     return result;
   });
   return (
     <Box flexDirection="column">
-      <TaskList rows={rows} />
+      <TaskList tasks={tasks} />
       {state.status === 'done' && !apply ? <Text dimColor>Run `koonj start` to apply the change.</Text> : null}
       {state.status === 'error' ? <ErrorView error={state.error} /> : null}
     </Box>
@@ -130,7 +130,7 @@ type UpgradePhase =
   | { name: 'finished'; code: number; message?: string };
 
 export function UpgradeCommand({ deps, options, yes }: { deps: Deps; options: UpgradeOptions; yes: boolean }) {
-  const [rows, emit] = useTasks();
+  const [tasks, emit] = useTasks();
   const [phase, setPhase] = useState<UpgradePhase>({ name: 'checking' });
   const [target, setTarget] = useState<Awaited<ReturnType<typeof targetManifest>>>();
   const [error, setError] = useState<unknown>();
@@ -205,7 +205,7 @@ export function UpgradeCommand({ deps, options, yes }: { deps: Deps; options: Up
           onAnswer={(ok) => setPhase(ok ? { name: 'running' } : { name: 'finished', code: 1, message: 'Nothing was changed.' })}
         />
       ) : null}
-      <TaskList rows={rows} />
+      <TaskList tasks={tasks} />
       {phase.name === 'rollback?' ? (
         <Box flexDirection="column" marginTop={1}>
           <ErrorView error={phase.error} />
@@ -235,10 +235,10 @@ export function UpgradeCommand({ deps, options, yes }: { deps: Deps; options: Up
 // ── backup / restore ──────────────────────────────────────────────────────────
 
 export function BackupCommand({ deps }: { deps: Deps }) {
-  const { rows, state } = useOperationWithExit((emit) => backup(deps, emit));
+  const { tasks, state } = useOperationWithExit((emit) => backup(deps, emit));
   return (
     <Box flexDirection="column">
-      <TaskList rows={rows} />
+      <TaskList tasks={tasks} />
       {state.status === 'done' ? (
         <Box flexDirection="column" marginTop={1}>
           <Text color="green">Backup written to {state.result.file}</Text>
@@ -259,7 +259,7 @@ type RestorePhase =
 
 export function RestoreCommand({ deps, file, yes }: { deps: Deps; file?: string; yes: boolean }) {
   const [phase, setPhase] = useState<RestorePhase>({ name: 'loading' });
-  const [rows, emit] = useTasks();
+  const [tasks, emit] = useTasks();
   const finish = useFinish();
 
   const pick = useCallback(
@@ -317,7 +317,7 @@ export function RestoreCommand({ deps, file, yes }: { deps: Deps; file?: string;
           </Box>
         </Box>
       ) : null}
-      <TaskList rows={rows} />
+      <TaskList tasks={tasks} />
       {phase.name === 'finished' && phase.error ? <ErrorView error={phase.error} /> : null}
       {phase.name === 'finished' && phase.message ? (
         <Box marginTop={1}>
@@ -333,7 +333,7 @@ export function RestoreCommand({ deps, file, yes }: { deps: Deps; file?: string;
 export function UninstallCommand({ deps, purge, yes }: { deps: Deps; purge: boolean; yes: boolean }) {
   const [confirmed, setConfirmed] = useState<boolean | null>(yes ? true : null);
   const finish = useFinish();
-  const { rows, state } = useOperation((emit) => uninstall(deps, emit, { purge }), confirmed === true);
+  const { tasks, state } = useOperation((emit) => uninstall(deps, emit, { purge }), confirmed === true);
 
   useEffect(() => {
     if (confirmed === false) finish(1);
@@ -357,7 +357,7 @@ export function UninstallCommand({ deps, purge, yes }: { deps: Deps; purge: bool
         />
       ) : null}
       {confirmed === false ? <Text>Nothing was changed.</Text> : null}
-      <TaskList rows={rows} />
+      <TaskList tasks={tasks} />
       {state.status === 'done' ? (
         <Box flexDirection="column" marginTop={1}>
           <Text color="green">Removed: {state.result.removed.join(', ')}</Text>

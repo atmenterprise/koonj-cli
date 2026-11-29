@@ -1,10 +1,11 @@
 import { constants } from 'node:fs';
 import { stat } from 'node:fs/promises';
-import { isAbsolute, relative } from 'node:path';
+import { isAbsolute, join, relative } from 'node:path';
 import type { KoonjConfig } from '../config/schema.js';
 import { checkDocker, detectDocker, type DockerRequirements } from '../docker/detect.js';
 import { dockerResources, exists, formatBytes, freeDiskBytes, GiB, probePort } from '../system/system.js';
-import type { Deps } from './context.js';
+import { readState } from '../state/state.js';
+import { composeFor, isRunning, type Deps } from './context.js';
 
 export type CheckStatus = 'pass' | 'warn' | 'fail';
 
@@ -86,14 +87,14 @@ async function dataDirCheck(config: KoonjConfig, platform: NodeJS.Platform): Pro
   return checks;
 }
 
-async function fuseChecks(config: KoonjConfig, platform: NodeJS.Platform): Promise<Check[]> {
+async function fuseChecks(config: KoonjConfig, platform: NodeJS.Platform, deploymentDir: string): Promise<Check[]> {
   if (platform !== 'linux') {
     return [
       {
         id: 'fuse-platform',
         status: 'fail',
         message: 'The FUSE and SMB gateways need a Linux Docker host.',
-        hint: 'Turn them off with: koonj config set fuse.enabled false',
+        hint: 'Turn them off (koonj config set fuse.enabled false) and use `koonj mount` to mount the catalog on this computer instead.',
       },
     ];
   }
@@ -108,7 +109,7 @@ async function fuseChecks(config: KoonjConfig, platform: NodeJS.Platform): Promi
       id: 'fuse-mount',
       status: 'fail',
       message: `The FUSE mount point ${config.fuse.mountPoint} does not exist.`,
-      hint: `Prepare it: sudo KOONJ_FUSE_BACKING_DIR=${config.dataDir} KOONJ_FUSE_MOUNT_POINT=${config.fuse.mountPoint} ~/.koonj/deployment/setup-host-mount.sh`,
+      hint: `Prepare it: sudo KOONJ_FUSE_BACKING_DIR=${config.dataDir} KOONJ_FUSE_MOUNT_POINT=${config.fuse.mountPoint} ${join(deploymentDir, 'setup-host-mount.sh')}`,
     });
   }
   return checks;
@@ -138,6 +139,14 @@ export async function runDoctor(deps: Deps, options: DoctorOptions = {}): Promis
             : { id: 'memory', status: 'pass', message: `Docker has ${memory} of memory` },
       );
     }
+    if (resources.osType && resources.osType !== 'linux') {
+      checks.push({
+        id: 'container-os',
+        status: 'fail',
+        message: `Docker is running ${resources.osType} containers; Koonj needs Linux containers.`,
+        hint: 'Right-click the Docker Desktop tray icon and choose "Switch to Linux containers…".',
+      });
+    }
     if (resources.architecture && !/^(x86_64|amd64|aarch64|arm64)$/.test(resources.architecture)) {
       checks.push({
         id: 'architecture',
@@ -163,11 +172,19 @@ export async function runDoctor(deps: Deps, options: DoctorOptions = {}): Promis
   if (options.config) {
     if (!options.stackRunning) checks.push(...(await portChecks(options.config)));
     checks.push(...(await dataDirCheck(options.config, deps.platform)));
-    if (options.config.fuse.enabled) checks.push(...(await fuseChecks(options.config, deps.platform)));
+    if (options.config.fuse.enabled) checks.push(...(await fuseChecks(options.config, deps.platform, deps.paths.deploymentDir)));
   }
   return checks;
 }
 
 export function failures(checks: readonly Check[]): Check[] {
   return checks.filter((check) => check.status === 'fail');
+}
+
+/** Doctor for the current machine: with the installed config (ports, data folder, FUSE) when there is one. */
+export async function doctorChecks(deps: Deps): Promise<Check[]> {
+  const state = await readState(deps.paths.stateFile).catch(() => null);
+  if (!state) return runDoctor(deps);
+  const running = await isRunning(composeFor(state.config, deps));
+  return runDoctor(deps, { config: state.config, stackRunning: running });
 }

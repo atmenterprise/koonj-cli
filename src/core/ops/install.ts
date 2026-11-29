@@ -7,12 +7,15 @@ import { keycloakUrl, secretsFromEnv, uiUrl } from '../config/derive.js';
 import { applyEnv, envToRecord, parseEnv } from '../config/envfile.js';
 import { KoonjConfigSchema, type KoonjConfig, type KoonjConfigInput } from '../config/schema.js';
 import { completeSecrets, generateSecret } from '../config/secrets.js';
-import { parseProgressLine, type Compose } from '../docker/compose.js';
+import { ComposeError, parseProgressLine, type Compose } from '../docker/compose.js';
+import { diagnoseServiceLogs, failedContainers } from '../diagnose.js';
+import { redact, registerEnvSecrets, registerSecret } from '../redact.js';
 import { KoonjError } from '../errors.js';
 import { seededUsers } from '../keycloak.js';
+import { writeFileAtomic } from '../fs.js';
 import { readState, writeState } from '../state/state.js';
 import { counter, task, type Emit } from '../tasks.js';
-import { composeFor, keycloakAdminFor, readEnvDocument, type Deps } from './context.js';
+import { composeFor, keycloakAdminFor, projectName, readEnvDocument, type Deps } from './context.js';
 import { commitDeployment, ensureDataDir, stageDeployment, writeDeploymentEnv, writeEnvDocument } from './deployment.js';
 import { failures, runDoctor } from './doctor.js';
 
@@ -41,10 +44,46 @@ export interface InstallResult {
   version: string;
   uiUrl: string;
   keycloakUrl: string;
-  /** Seeded console users with their new passwords; empty when they could not be rotated. */
+  /** Seeded console users with their new passwords; empty when none needed replacing. */
   users: UserCredential[];
+  /** Owner-only file holding `users`, so they are never lost or printed into CI logs. */
+  credentialsFile: string | null;
   keycloakAdminUser: string;
   warnings: string[];
+}
+
+export function credentialsPath(deps: Deps): string {
+  return join(deps.paths.home, 'initial-credentials.txt');
+}
+
+async function writeCredentials(deps: Deps, users: readonly UserCredential[]): Promise<string> {
+  const file = credentialsPath(deps);
+  const lines = [
+    '# Koonj console accounts created by `koonj install`.',
+    `# Written ${deps.now().toISOString()}. Move these into a password manager, then delete this file.`,
+    ...users.map((user) => `${user.username}\t${user.password}`),
+  ];
+  await writeFileAtomic(file, `${lines.join('\n')}\n`, 0o600);
+  return file;
+}
+
+/**
+ * Data volumes under this project name, but no .env, mean another install
+ * (e.g. the assembly run by hand) made them with passwords we do not know.
+ * New secrets would be rejected after minutes of waiting, so stop up front.
+ */
+async function refuseForeignVolumes(deps: Deps): Promise<void> {
+  if (await readEnvDocument(deps.paths.envFile)) return;
+  const name = projectName(deps.env);
+  const result = await deps.runners.run('docker', ['volume', 'ls', '--quiet', '--filter', `label=com.docker.compose.project=${name}`]);
+  const volumes = result.exitCode === 0 ? result.stdout.split('\n').map((line) => line.trim()).filter(Boolean) : [];
+  if (volumes.length === 0) return;
+  throw new KoonjError(
+    `Docker already has Koonj data from another installation (${volumes.join(', ')}), and its passwords are not known here.`,
+    `To keep that data, put its .env at ${deps.paths.envFile} and run the install again. ` +
+      `To install separately, set KOONJ_PROJECT_NAME (e.g. KOONJ_PROJECT_NAME=koonj2). ` +
+      `To discard it: docker volume rm ${volumes.join(' ')}`,
+  );
 }
 
 export function resolveManifestLocation(options: { release?: string; manifest?: string }, deps: Deps): string {
@@ -75,9 +114,62 @@ export async function pullImages(compose: Compose, progress: (detail: string, fr
 export async function startStack(compose: Compose, progress: (detail: string, fraction?: number) => void): Promise<void> {
   const total = (await compose.services()).length;
   const ready = counter(total, progress, 'services ready');
-  await compose.up({ waitTimeoutSeconds: START_TIMEOUT_SECONDS }, (line) => {
-    const parsed = parseProgressLine(line);
-    if (parsed?.kind === 'container' && ['Healthy', 'Running', 'Exited'].includes(parsed.status)) ready(parsed.name);
+  try {
+    await compose.up({ waitTimeoutSeconds: START_TIMEOUT_SECONDS }, (line) => {
+      const parsed = parseProgressLine(line);
+      if (parsed?.kind === 'container' && ['Healthy', 'Running', 'Exited'].includes(parsed.status)) ready(parsed.name);
+    });
+  } catch (error) {
+    throw await explainStartFailure(compose, error);
+  }
+}
+
+/**
+ * The lines worth showing from a failing service's log: its errors when it
+ * printed any (skipping stack frames), otherwise the last few lines. Long
+ * lines are shortened so the terminal is not flooded.
+ */
+export function relevantLogLines(lines: readonly string[], max = 8): string[] {
+  const shorten = (line: string) => (line.length > 200 ? `${line.slice(0, 199)}…` : line);
+  const errors = lines.filter((line) => /\b(ERROR|FATAL|SEVERE|Exception|Caused by|error:)/.test(line) && !/^\s+at\s/.test(line));
+  return (errors.length > 0 ? errors : lines.filter((line) => !/^\s+at\s/.test(line))).slice(-max).map(shorten);
+}
+
+const UNHEALTHY_STATES = new Set(['exited', 'dead', 'restarting', 'created']);
+
+/**
+ * When `up --wait` fails without a recognised cause, finds the services that
+ * did not become healthy and attaches their last log lines (redacted) plus a
+ * hint for the common causes: memory, stale passwords, unreachable peers.
+ */
+export async function explainStartFailure(compose: Compose, error: unknown): Promise<unknown> {
+  // Port clashes, a stopped daemon, pull failures… already have a specific explanation.
+  if (!(error instanceof ComposeError) || error.hint !== undefined) return error;
+  const containers = await compose.ps().catch(() => []);
+  const named = new Set(failedContainers(error.output));
+  const failing = containers.filter(
+    (c) => named.has(c.container) || c.health === 'unhealthy' || c.health === 'starting' || UNHEALTHY_STATES.has(c.state),
+  );
+  if (failing.length === 0) return error;
+
+  // A dependency failing makes its dependants fail too; report the root cause first.
+  const first = failing.find((c) => named.has(c.container)) ?? failing[0]!;
+  const all = await compose.tail(first.service, 80);
+  const logs = all.join('\n');
+  const lines = relevantLogLines(all);
+  const stillStarting = first.health === 'starting';
+  const hint =
+    diagnoseServiceLogs(first.service, logs, first.exitCode) ??
+    (stillStarting
+      ? `${first.service} was still starting when the wait timed out. On a slow machine run \`koonj start\` again; it continues where it left off.`
+      : `See the full log with \`koonj logs ${first.service}\`.`);
+  const others = failing.filter((c) => c !== first).map((c) => c.service);
+  const message =
+    `${first.service} ${stillStarting ? 'did not become healthy in time' : first.health === 'unhealthy' ? 'is unhealthy' : `stopped (exit code ${first.exitCode})`}.` +
+    (others.length > 0 ? ` Also affected: ${others.join(', ')}.` : '');
+  return new KoonjError(message, hint, {
+    cause: error,
+    details: lines.length > 0 ? [`From the ${first.service} log:`, ...lines.map((line) => `  ${redact(line)}`)] : [],
   });
 }
 
@@ -110,6 +202,7 @@ export async function install(options: InstallOptions, deps: Deps, emit: Emit): 
       );
     }
     for (const check of checks) if (check.status === 'warn') warnings.push(check.message);
+    await refuseForeignVolumes(deps);
   });
 
   const releaseDir = paths.release(manifest.version);
@@ -132,11 +225,13 @@ export async function install(options: InstallOptions, deps: Deps, emit: Emit): 
     const template = parseEnv(await readFile(join(paths.deploymentDir, '.env.example'), 'utf8'));
     // A previous, unfinished install left secrets that the database volumes may already use.
     const previous = await readEnvDocument(paths.envFile);
+    if (previous) registerEnvSecrets(envToRecord(previous));
     const base = previous ? applyEnv(template, envToRecord(previous)) : template;
     const secrets = completeSecrets(config, {
       ...(previous ? secretsFromEnv(envToRecord(previous)) : {}),
       ...(options.smtpPassword !== undefined && { smtpPassword: options.smtpPassword }),
     });
+    for (const value of Object.values(secrets)) registerSecret(value);
     await writeDeploymentEnv(paths, base, config, secrets);
     await ensureDataDir(config);
     const compose = composeFor(config, deps);
@@ -172,11 +267,14 @@ export async function install(options: InstallOptions, deps: Deps, emit: Emit): 
   if (config.fuse.enabled) {
     await task(emit, 'gateway', 'Start the FUSE gateway', async () => {
       const secret = await admin.agentClientSecret();
+      registerSecret(secret);
       const doc = (await readEnvDocument(paths.envFile)) ?? parseEnv('');
       await writeEnvDocument(paths, applyEnv(doc, { KOONJ_AGENT_CLIENT_SECRET: secret }));
       await compose.up({ waitTimeoutSeconds: START_TIMEOUT_SECONDS });
     });
   }
+
+  const credentialsFile = users.length > 0 ? await writeCredentials(deps, users) : null;
 
   const now = deps.now().toISOString();
   await writeState(paths.stateFile, { schemaVersion: 1, version: manifest.version, installedAt: now, updatedAt: now, config });
@@ -187,6 +285,7 @@ export async function install(options: InstallOptions, deps: Deps, emit: Emit): 
     uiUrl: uiUrl(config),
     keycloakUrl: keycloakUrl(config),
     users,
+    credentialsFile,
     keycloakAdminUser: env.KEYCLOAK_ADMIN || 'admin',
     warnings,
   };
