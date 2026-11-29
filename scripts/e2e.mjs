@@ -20,8 +20,25 @@ const { values: options } = parseArgs({
     manifest: { type: 'string' },
     keep: { type: 'boolean', default: false },
     'ui-port': { type: 'string', default: '18080' },
+    'skip-if-unreleased': { type: 'boolean', default: false },
   },
 });
+
+// Until a Koonj release with a CLI bundle is published, there is nothing to install.
+// Skip (visibly) only when every source answers 404; any other failure is a real one.
+if (options['skip-if-unreleased'] && !options.manifest) {
+  const { locateRelease, releaseCandidates } = await import('../dist/core/bundle/fetch.js');
+  const release = options.release ? { release: options.release } : {};
+  try {
+    const found = await locateRelease(releaseCandidates(release, process.env));
+    console.log(`Testing Koonj ${found.manifest.version} from ${found.location}`);
+  } catch (error) {
+    const text = `${error.message} ${error.hint ?? ''} ${error.cause?.message ?? ''}`;
+    if (!/HTTP 404/.test(error.message) || /Could not|rate limit/i.test(text)) throw error;
+    console.log(`::notice title=E2E skipped::No Koonj release is published yet (${error.message}). The test runs once one is.`);
+    process.exit(0);
+  }
+}
 
 const uiPort = Number(options['ui-port']);
 const home = mkdtempSync(join(tmpdir(), 'koonj-e2e-'));

@@ -27,8 +27,8 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
         with:
           node-version: 24
           cache: npm
@@ -37,4 +37,10 @@ jobs:
       - name: Install Koonj and check it
         env:
           RELEASE: ${{ inputs.release }}
-        run: npm run e2e -- ${RELEASE:+--release "$RELEASE"}
+        # Skips with a notice while no Koonj release is published; a requested release must exist.
+        run: |
+          if [ -n "$RELEASE" ]; then
+            npm run e2e -- --release "$RELEASE"
+          else
+            npm run e2e -- --skip-if-unreleased
+          fi

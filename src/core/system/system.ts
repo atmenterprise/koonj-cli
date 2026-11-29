@@ -23,7 +23,10 @@ function tryListen(port: number, host: string): Promise<PortState> {
  * does not stop a wildcard bind (and vice versa) but would still shadow it.
  */
 export async function probePort(port: number): Promise<PortState> {
-  const results = await Promise.all([tryListen(port, '0.0.0.0'), tryListen(port, '127.0.0.1')]);
+  // One after the other: on Linux, binding 127.0.0.1:port while 0.0.0.0:port is
+  // held (even by this probe) fails with EADDRINUSE, so probing both at once
+  // would report every free port as taken.
+  const results = [await tryListen(port, '0.0.0.0'), await tryListen(port, '127.0.0.1')];
   if (results.includes('in-use')) return 'in-use';
   return results.every((state) => state === 'free') ? 'free' : 'unknown';
 }

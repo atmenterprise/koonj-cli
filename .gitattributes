@@ -1,0 +1,4 @@
+# LF everywhere, including Windows checkouts: test fixtures are compared byte for byte,
+# and install.sh must stay LF to run under sh.
+* text=auto eol=lf
+*.png binary

@@ -46,6 +46,7 @@ To try an unreleased Koonj bundle, write a `manifest.json` next to the tarball a
   - To test a binary, set `KOONJ_E2E_CLI=release/koonj-<version>-<os>-<arch>`.
   - It uses its own `KOONJ_HOME` and the Compose project `koonj-e2e`.
   - CI runs it on every push and pull request, and nightly (`.github/workflows/e2e.yml`).
+  - While no Koonj release is published on GitHub or Docker Hub, CI skips it with a notice. `--skip-if-unreleased` does this, but only when every source answers 404; any other error fails the job. A run started by hand with a release always installs it.
 
 ### Release manifest and bundle
 
