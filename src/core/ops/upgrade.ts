@@ -1,7 +1,7 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import semver from 'semver';
-import { ensureBundle, fetchManifest } from '../bundle/fetch.js';
+import { ensureBundle } from '../bundle/fetch.js';
 import type { Manifest } from '../bundle/manifest.js';
 import { mergeEnv } from '../config/merge.js';
 import { envToRecord, parseEnv } from '../config/envfile.js';
@@ -14,7 +14,7 @@ import { backup } from './backup.js';
 import { composeFor, loadInstallation, type Deps } from './context.js';
 import { commitDeployment, rollbackDeployment, stageDeployment, writeDeploymentEnv } from './deployment.js';
 import { failures, runDoctor } from './doctor.js';
-import { parseConfig, pullImages, resolveManifestLocation, startStack } from './install.js';
+import { findRelease, parseConfig, pullImages, startStack } from './install.js';
 
 export interface UpgradeOptions {
   release?: string;
@@ -55,8 +55,7 @@ export class UpgradeFailedError extends KoonjError {
 
 /** Fetches the manifest of the release an upgrade would install. */
 export async function targetManifest(options: UpgradeOptions, deps: Deps): Promise<{ manifest: Manifest; location: string }> {
-  const location = resolveManifestLocation(options, deps);
-  return { manifest: await fetchManifest(location, deps.fetchImpl), location };
+  return findRelease(options, deps);
 }
 
 /**

@@ -2,13 +2,26 @@
 
 Install, configure and run [Koonj](https://github.com/atmenterprise/koonj) on your own machine. The only prerequisite is Docker.
 
+Koonj installs on a laptop or a single server. It serves plain HTTP; TLS and public hostnames are out of scope for now.
+
+## Install the CLI
+
+```sh
+npm install -g @appsthatmatter/koonj      # Node.js 22+
+brew install appsthatmatter/tap/koonj     # macOS and Linux, no Node.js needed
+```
+
+Or download the binary for your platform from [Releases](https://github.com/atmenterprise/koonj-cli/releases) and check it against `SHA256SUMS.txt`. The binaries are standalone and need no Node.js. On macOS, a binary downloaded with a browser is quarantined: run `xattr -d com.apple.quarantine koonj` before running it.
+
 ## Quick start
 
 ```sh
-npx koonj doctor     # check Docker and this machine
-npx koonj install    # answer a few questions; Koonj starts when it finishes
-npx koonj open       # open the console
+koonj doctor     # check Docker and this machine
+koonj install    # answer a few questions; Koonj starts when it finishes
+koonj open       # open the console
 ```
+
+Without installing anything: `npx @appsthatmatter/koonj install`.
 
 `install` generates every password and replaces the realm's published default account passwords. It shows the new ones once at the end.
 
@@ -68,7 +81,7 @@ Install Docker Desktop with the WSL 2 backend and Linux containers.
 
 The CLI configures and drives `docker compose`. It does not replace it.
 
-1. It downloads a release's `manifest.json` and the matching `koonj-cli-<version>.tar.gz` bundle from GitHub Releases, then verifies the checksum.
+1. It downloads a release's `manifest.json` and the matching `koonj-cli-<version>.tar.gz` bundle from GitHub Releases, then verifies the checksum. If GitHub can't be reached, it uses the copy published as an OCI artifact on Docker Hub (`appsthatmatter/koonj-cli:<version>`). That copy is verified the same way.
 2. It turns a few answers (host, ports, data directory, optional observability/SMTP/FUSE) into a complete `.env`, generating strong secrets and deriving the values that must agree with each other.
 3. It runs `docker compose` with the right files and profiles. The Koonj images (`appsthatmatter/koonj-*`) are pulled from Docker Hub.
 
@@ -93,7 +106,44 @@ npm install
 npm run dev -- --help     # run from source
 npm run check             # typecheck + lint + tests
 npm run build             # compile to dist/
+npm run build:binaries    # standalone executables in release/ (needs Bun)
+npm run e2e               # install a real release on Docker, check it, remove it
 ```
+
+`npm run e2e -- --manifest ./manifest.json` tests an unreleased bundle, and `--keep` leaves the stack running. The e2e test uses its own `KOONJ_HOME` and the Compose project `koonj-e2e`, so it never touches a real install. CI runs it on every push and pull request, and nightly (`.github/workflows/e2e.yml`). It fails until a Koonj release with a CLI bundle is published.
+
+Snapshot tests (`test/snapshots.test.tsx`) record what each screen prints. After an intended change, update them with `npx vitest run -u` and review the diff.
+
+### Supported Koonj releases
+
+Each CLI version declares which Koonj releases it can install, in `package.json`:
+
+```json
+"koonj": { "supportedBundles": ">=0.1.0 <1.0.0" }
+```
+
+`install` and `upgrade` refuse other releases and ask for a CLI update. `koonj` with no arguments shows the range. When a Koonj release changes the bundle in a way this CLI doesn't handle (new required settings, new steps), narrow the range and release the CLI. `KOONJ_ALLOW_UNSUPPORTED=1` overrides the check, for testing release candidates.
+
+### Releasing
+
+```sh
+npm version 0.2.0         # updates package.json and src/build-info.ts, tags 0.2.0
+git push --follow-tags
+```
+
+The tag starts `.github/workflows/release.yml`:
+1. It checks the tag matches `package.json` and runs all checks.
+2. It builds binaries for macOS (arm64, x64; signed ad hoc), Linux (x64, arm64) and Windows (x64), and smoke-tests them.
+3. It installs Koonj with the Linux binary on a real Docker host.
+4. It publishes the GitHub Release with the binaries and `SHA256SUMS.txt`, then publishes `@appsthatmatter/koonj` to npm with provenance.
+5. It updates `Formula/koonj.rb` in the Homebrew tap.
+
+Pre-release tags (`0.2.0-rc.1`) are published to npm under `next` and skip Homebrew.
+
+One-time setup:
+- The `NPM_TOKEN` secret: an npm automation token that can publish to `@appsthatmatter`.
+- The tap repository `appsthatmatter/homebrew-tap`. Override it with the `HOMEBREW_TAP_REPOSITORY` variable.
+- The `HOMEBREW_TAP_TOKEN` secret: a fine-grained token with contents write access to the tap.
 
 | Path | Purpose |
 | --- | --- |
@@ -104,7 +154,9 @@ npm run build             # compile to dist/
 | `src/core/ops/` | The operations (install, upgrade, backup, config, …). They report progress as task events and contain no UI code |
 | `src/core/keycloak.ts` | Keycloak admin REST client for the post-install steps |
 | `src/core/docker/` | Detect Docker/Compose and check versions; `Compose` wrapper (pull, up, ps, logs, down) |
-| `src/core/bundle/` | Release manifest schema, download, checksum verification and extraction |
+| `src/core/bundle/` | Release manifest schema, download from GitHub Releases or an OCI registry, checksum verification and extraction |
+| `src/core/compat.ts` · `src/build-info.ts` | Which Koonj releases this CLI supports (generated from `package.json`) |
+| `scripts/` | Binary build, e2e test, Homebrew formula generator |
 | `src/core/config/` | User config schema, secret generation, `.env` derivation, `.env` reader/writer that keeps comments |
 | `src/core/state/` | Install directory layout and `koonj.json` |
 
@@ -112,14 +164,15 @@ npm run build             # compile to dist/
 
 ### Release manifest
 
-`src/core/bundle/manifest.ts` mirrors the manifest that `koonj/.github/workflows/cd.yml` publishes. Change the two together.
+`src/core/bundle/manifest.ts` mirrors the manifest that `koonj/.github/workflows/cd.yml` publishes. Change the two together. The same workflow pushes the bundle to Docker Hub with `oras`, using the media types in `src/core/bundle/oci.ts`.
 
 ### Environment
 
 | Variable | Default |
 | --- | --- |
 | `KOONJ_HOME` | `~/.koonj` |
-| `KOONJ_RELEASES_URL` | `https://github.com/atmenterprise/koonj/releases` |
+| `KOONJ_RELEASES_URL` | GitHub Releases, then `oci://docker.io/appsthatmatter/koonj-cli`. Set an `https://` mirror or an `oci://<registry>/<repository>` to use only that |
+| `KOONJ_ALLOW_UNSUPPORTED` | unset (`1` installs releases outside the supported range) |
 | `KOONJ_PROJECT_NAME` | `koonj` (Compose project name; lets several installs run side by side) |
 | `KOONJ_DEBUG` | unset (set it to show stack traces for unexpected errors) |
 | `CI` | unset (when set: no prompts, line-by-line progress) |

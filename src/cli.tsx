@@ -4,6 +4,7 @@ import isInCi from 'is-in-ci';
 import meow from 'meow';
 import type { ReactElement } from 'react';
 import { Overview } from './app.js';
+import { CLI_VERSION, SUPPORTED_BUNDLES } from './build-info.js';
 import { COMMANDS, findCommand } from './commands.js';
 import { DoctorCommand } from './commands/doctor.js';
 import { expandPath } from './commands/install-questions.js';
@@ -75,7 +76,8 @@ ${COMMANDS.map((command) => `    ${command.usage.padEnd(width)}${command.summary
 
   Environment
     KOONJ_HOME             Where Koonj is installed (default ~/.koonj)
-    KOONJ_RELEASES_URL     Where release manifests are downloaded from
+    KOONJ_RELEASES_URL     Where releases come from: an https base or oci://<registry>/<repo>
+                           (default GitHub Releases, then the Docker Hub mirror)
     KOONJ_PROJECT_NAME     Docker Compose project name (default koonj)
     KOONJ_DEBUG            Show stack traces for unexpected errors
     CI                     When set, never prompt and print plain progress lines
@@ -85,6 +87,9 @@ ${COMMANDS.map((command) => `    ${command.usage.padEnd(width)}${command.summary
 `,
   {
     importMeta: import.meta,
+    // Compiled in: standalone binaries have no package.json for meow to read.
+    version: CLI_VERSION,
+    description: false,
     flags: {
       yes: { type: 'boolean', shortFlag: 'y', default: false },
       config: { type: 'string' },
@@ -206,12 +211,11 @@ async function inkElement(command: string, args: string[], flags: Flags, deps: D
 
 async function main(): Promise<void> {
   const [command, ...args] = cli.input;
-  const version = cli.pkg.version ?? '0.0.0';
   const deps = defaultDeps();
 
   let element: ReactElement | number;
   if (command === undefined || !findCommand(command)) {
-    element = <Overview version={version} {...(command !== undefined && { unknown: command })} />;
+    element = <Overview version={CLI_VERSION} supports={SUPPORTED_BUNDLES} {...(command !== undefined && { unknown: command })} />;
   } else {
     element = await inkElement(command, args, cli.flags, deps);
   }

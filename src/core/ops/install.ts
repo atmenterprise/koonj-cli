@@ -1,8 +1,9 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
-import { ensureBundle, fetchManifest, manifestUrl, releasesBaseUrl } from '../bundle/fetch.js';
-import type { Manifest } from '../bundle/manifest.js';
+import { ensureBundle, locateRelease, releaseCandidates, type ReleaseLocation } from '../bundle/fetch.js';
+import { isOci } from '../bundle/oci.js';
+import { assertSupportedBundle } from '../compat.js';
 import { keycloakUrl, secretsFromEnv, uiUrl } from '../config/derive.js';
 import { applyEnv, envToRecord, parseEnv } from '../config/envfile.js';
 import { KoonjConfigSchema, type KoonjConfig, type KoonjConfigInput } from '../config/schema.js';
@@ -11,7 +12,7 @@ import { ComposeError, parseProgressLine, type Compose } from '../docker/compose
 import { diagnoseServiceLogs, failedContainers } from '../diagnose.js';
 import { redact, registerEnvSecrets, registerSecret } from '../redact.js';
 import { KoonjError } from '../errors.js';
-import { seededUsers } from '../keycloak.js';
+import { seededUsers, unresolvedRealmPlaceholders } from '../keycloak.js';
 import { writeFileAtomic } from '../fs.js';
 import { readState, writeState } from '../state/state.js';
 import { counter, task, type Emit } from '../tasks.js';
@@ -86,8 +87,25 @@ async function refuseForeignVolumes(deps: Deps): Promise<void> {
   );
 }
 
-export function resolveManifestLocation(options: { release?: string; manifest?: string }, deps: Deps): string {
-  return options.manifest ?? manifestUrl(options.release ?? 'latest', releasesBaseUrl(deps.env));
+/** Keycloak imports the realm once, on first start; a missing value would be baked in for good. */
+async function checkRealm(deploymentDir: string, envFile: string): Promise<void> {
+  const text = await readFile(join(deploymentDir, 'keycloak', 'koonj-realm.json'), 'utf8').catch(() => null);
+  if (text === null) return;
+  const env = envToRecord((await readEnvDocument(envFile)) ?? parseEnv(''));
+  const missing = unresolvedRealmPlaceholders(text, env);
+  if (missing.length > 0) {
+    throw new KoonjError(
+      `The Keycloak realm needs ${missing.join(', ')}, which the configuration does not set.`,
+      'This release needs a newer koonj CLI. Update it and run the install again.',
+    );
+  }
+}
+
+/** Finds the release to install or upgrade to, and checks this CLI supports it. */
+export async function findRelease(options: { release?: string; manifest?: string }, deps: Deps): Promise<ReleaseLocation> {
+  const found = await locateRelease(releaseCandidates(options, deps.env), deps.fetchImpl);
+  assertSupportedBundle(found.manifest.version, deps.env);
+  return found;
 }
 
 /** Validates an install config, turning schema errors into a readable KoonjError. */
@@ -188,9 +206,10 @@ export async function install(options: InstallOptions, deps: Deps, emit: Emit): 
     );
   }
   const warnings: string[] = [];
-  const location = resolveManifestLocation(options, deps);
 
-  const manifest: Manifest = await task(emit, 'manifest', 'Find the Koonj release', () => fetchManifest(location, deps.fetchImpl), (m) => `version ${m.version}`);
+  const { manifest, location }: ReleaseLocation = await task(emit, 'manifest', 'Find the Koonj release', () => findRelease(options, deps), (found) =>
+    `version ${found.manifest.version}${isOci(found.location) ? ', from the Docker Hub mirror' : ''}`,
+  );
   const config = parseConfig({ ...options.config, version: manifest.version });
 
   await task(emit, 'preflight', 'Check this machine', async () => {
@@ -236,6 +255,7 @@ export async function install(options: InstallOptions, deps: Deps, emit: Emit): 
     await ensureDataDir(config);
     const compose = composeFor(config, deps);
     await compose.validate();
+    await checkRealm(paths.deploymentDir, paths.envFile);
     return compose;
   });
 

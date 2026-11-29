@@ -1,0 +1,111 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`snapshots > doctor checks 1`] = `
+"✔ Docker Engine 29.9.3 is running
+⚠ Docker has 5.8 GB of memory; 6 GB or more is recommended.
+✖ Port 80 is in use.
+  Choose another port with --ui-port."
+`;
+
+exports[`snapshots > error with log lines and a hint 1`] = `
+"
+keycloak is unhealthy.
+
+From the keycloak log:
+  ERROR: FATAL: password authentication failed for user "keycloak"
+
+PostgreSQL rejected the password for "keycloak"."
+`;
+
+exports[`snapshots > install summary in CI never prints passwords 1`] = `
+"
+Koonj 0.1.0 is running.
+
+Console   http://koonj.lan:8080
+Keycloak  http://koonj.lan:8180/admin  (user admin)
+
+Sign-in accounts and their new passwords are in /home/me/.koonj/initial-credentials.txt (readable
+only by you).
+
+⚠ Docker has 5.8 GB of memory; 6 GB or more is recommended.
+
+Keycloak admin password: koonj config get KEYCLOAK_ADMIN_PASSWORD --reveal
+Next: koonj open · koonj status · koonj logs -f"
+`;
+
+exports[`snapshots > install summary in a terminal shows the new passwords once 1`] = `
+"
+Koonj 0.1.0 is running.
+
+Console   http://koonj.lan:8080
+Keycloak  http://koonj.lan:8180/admin  (user admin)
+
+Sign-in accounts
+Default passwords were replaced. Save these in a password manager.
+
+admin@appsthatmatter.uk   Fq2-example-password
+viewer@appsthatmatter.uk  Zt9-example-password
+Also saved to /home/me/.koonj/initial-credentials.txt (readable only by you).
+
+⚠ Docker has 5.8 GB of memory; 6 GB or more is recommended.
+
+Keycloak admin password: koonj config get KEYCLOAK_ADMIN_PASSWORD --reveal
+Next: koonj open · koonj status · koonj logs -f"
+`;
+
+exports[`snapshots > overview 1`] = `
+"koonj v0.1.0 · installs Koonj >=0.1.0 <1.0.0
+
+Commands
+  doctor     Check that Docker and this machine are ready for Koonj
+  install    Download, configure and start Koonj
+  start      Start the Koonj stack
+  stop       Stop the Koonj stack
+  restart    Restart the Koonj stack
+  status     Show the health of each service
+  logs       Show service logs
+  open       Open the Koonj console in your browser
+  mount      Mount the catalog as a drive or folder on this computer
+  config     View or change the configuration
+  upgrade    Upgrade to a newer Koonj release
+  backup     Back up the databases and configuration
+  restore    Restore the databases from a backup
+  uninstall  Remove Koonj from this machine
+
+Run koonj --help for options."
+`;
+
+exports[`snapshots > status 1`] = `
+"Koonj 0.1.0 is degraded
+
+postgres      running (healthy)
+keycloak      running (unhealthy)
+koonj-server  exited
+koonj-ui      not created
+
+Console   http://koonj.lan:8080
+Keycloak  http://koonj.lan:8180"
+`;
+
+exports[`snapshots > task list in CI 1`] = `
+"▸ Find the Koonj release
+✔ Find the Koonj release (version 0.1.0)
+▸ Download the container images
+    Download the container images: 3/6 images
+✔ Download the container images (6 images)
+▸ Start the FUSE gateway
+– Start the FUSE gateway: not enabled
+▸ Secure the sign-in accounts
+⚠ Secure the sign-in accounts: viewer@appsthatmatter.uk was changed by hand; left as it is
+▸ Start Koonj
+✖ Start Koonj: keycloak is unhealthy.
+"
+`;
+
+exports[`snapshots > task list in a terminal 1`] = `
+"✔ Find the Koonj release version 0.1.0
+✔ Download the container images 6 images
+– Start the FUSE gateway not enabled
+⚠ Secure the sign-in accounts viewer@appsthatmatter.uk was changed by hand; left as it is
+✖ Start Koonj keycloak is unhealthy."
+`;

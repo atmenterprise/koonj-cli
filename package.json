@@ -1,8 +1,22 @@
 {
-  "name": "koonj",
+  "name": "@appsthatmatter/koonj",
   "version": "0.1.0",
   "description": "Install, configure and run Koonj on your machine with Docker",
   "license": "GPL-2.0-only",
+  "author": "AppsThatMatter",
+  "homepage": "https://github.com/atmenterprise/koonj-cli#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/atmenterprise/koonj-cli.git"
+  },
+  "bugs": "https://github.com/atmenterprise/koonj-cli/issues",
+  "keywords": [
+    "koonj",
+    "docker",
+    "compose",
+    "installer",
+    "cli"
+  ],
   "type": "module",
   "bin": {
     "koonj": "dist/main.js"
@@ -13,6 +27,13 @@
   "engines": {
     "node": ">=22"
   },
+  "koonj": {
+    "supportedBundles": ">=0.1.0 <1.0.0"
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "dev": "tsx src/main.ts",
@@ -21,7 +42,10 @@
     "test": "vitest run",
     "test:watch": "vitest",
     "check": "npm run typecheck && npm run lint && npm test",
-    "prepublishOnly": "npm run check && npm run build"
+    "prepublishOnly": "npm run check && npm run build",
+    "build:binaries": "npm run build && bun scripts/build-binaries.ts",
+    "e2e": "node scripts/e2e.mjs",
+    "version": "node scripts/sync-build-info.mjs && git add src/build-info.ts"
   },
   "dependencies": {
     "@inkjs/ui": "^2.0.0",

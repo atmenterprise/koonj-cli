@@ -21,7 +21,7 @@ function CommandList() {
 }
 
 /** Shown when koonj runs without a command, or with an unknown one. */
-export function Overview({ version, unknown }: { version: string; unknown?: string }) {
+export function Overview({ version, supports, unknown }: { version: string; supports?: string; unknown?: string }) {
   const finish = useFinish();
   useEffect(() => finish(unknown === undefined ? 0 : 2), [finish, unknown]);
   return (
@@ -31,6 +31,7 @@ export function Overview({ version, unknown }: { version: string; unknown?: stri
           koonj
         </Text>
         <Text dimColor> v{version}</Text>
+        {supports ? <Text dimColor> · installs Koonj {supports}</Text> : null}
       </Box>
       {unknown !== undefined ? (
         <Box marginBottom={1}>

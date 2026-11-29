@@ -9,6 +9,7 @@ import * as tar from 'tar';
 import { KoonjError } from '../errors.js';
 import { isNodeError } from '../fs.js';
 import { parseManifest, type Manifest } from './manifest.js';
+import { DEFAULT_OCI_REPOSITORY, fetchOciManifest, isOci, ociReleaseRef, openOciBundle } from './oci.js';
 
 /** GitHub Releases of the koonj repository. Override with KOONJ_RELEASES_URL (e.g. a mirror). */
 export const DEFAULT_RELEASES_URL = 'https://github.com/atmenterprise/koonj/releases';
@@ -22,8 +23,12 @@ export function releasesBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
   return (env.KOONJ_RELEASES_URL?.trim() || DEFAULT_RELEASES_URL).replace(/\/+$/, '');
 }
 
-/** Where a release's manifest lives. Release tags are bare versions (`1.2.3`), not `v1.2.3`. */
+/**
+ * Where a release's manifest lives. Release tags are bare versions (`1.2.3`), not `v1.2.3`.
+ * An `oci://` base is a registry repository whose tags are the versions.
+ */
 export function manifestUrl(version: string, base: string = releasesBaseUrl()): string {
+  if (isOci(base)) return ociReleaseRef(base, version);
   return version === 'latest'
     ? `${base}/latest/download/manifest.json`
     : `${base}/download/${encodeURIComponent(version)}/manifest.json`;
@@ -60,10 +65,13 @@ async function httpGet(url: string, fetchImpl: FetchLike, what: string): Promise
   return response;
 }
 
-/** Loads a release manifest from an http(s) URL, a file:// URL or a local path. */
+/** Loads a release manifest from an http(s) URL, an oci:// reference, a file:// URL or a local path. */
 export async function fetchManifest(location: string, fetchImpl: FetchLike = fetch): Promise<Manifest> {
   let text: string;
-  if (isRemote(location)) {
+  let ociBundleDigest: string | undefined;
+  if (isOci(location)) {
+    ({ text, bundleDigest: ociBundleDigest } = await fetchOciManifest(location, fetchImpl));
+  } else if (isRemote(location)) {
     text = await (await httpGet(location, fetchImpl, 'release manifest')).text();
   } else {
     try {
@@ -78,7 +86,47 @@ export async function fetchManifest(location: string, fetchImpl: FetchLike = fet
   } catch (error) {
     throw new KoonjError(`The release manifest at ${location} is not valid JSON.`, undefined, { cause: error });
   }
-  return parseManifest(json, location);
+  const manifest = parseManifest(json, location);
+  // The bundle is fetched by this digest, so it must be the file the manifest describes.
+  if (ociBundleDigest !== undefined && ociBundleDigest !== `sha256:${manifest.bundle.sha256}`) {
+    throw new KoonjError(`The bundle in ${location} does not match its manifest.`, 'The release may have been tampered with.');
+  }
+  return manifest;
+}
+
+export interface ReleaseLocation {
+  manifest: Manifest;
+  /** Where the manifest was found; bundle locations are resolved against it. */
+  location: string;
+}
+
+/**
+ * The places to look for a release, in order. With no explicit manifest or
+ * KOONJ_RELEASES_URL, GitHub Releases first and the Docker Hub mirror second.
+ */
+export function releaseCandidates(options: { release?: string; manifest?: string }, env: NodeJS.ProcessEnv): string[] {
+  if (options.manifest !== undefined) return [options.manifest];
+  const version = options.release ?? 'latest';
+  if (env.KOONJ_RELEASES_URL?.trim()) return [manifestUrl(version, releasesBaseUrl(env))];
+  return [manifestUrl(version, DEFAULT_RELEASES_URL), manifestUrl(version, DEFAULT_OCI_REPOSITORY)];
+}
+
+/** Finds a release's manifest, falling back to the mirror when the first source fails. */
+export async function locateRelease(candidates: readonly string[], fetchImpl: FetchLike = fetch): Promise<ReleaseLocation> {
+  let first: unknown;
+  for (const location of candidates) {
+    try {
+      return { manifest: await fetchManifest(location, fetchImpl), location };
+    } catch (error) {
+      first ??= error;
+    }
+  }
+  if (candidates.length > 1 && first instanceof KoonjError) {
+    throw new KoonjError(first.message, `${first.hint ? `${first.hint} ` : ''}The Docker Hub mirror (${DEFAULT_OCI_REPOSITORY}) did not have it either.`, {
+      cause: first,
+    });
+  }
+  throw first;
 }
 
 export interface DownloadProgress {
@@ -104,9 +152,8 @@ async function sha256File(path: string): Promise<string> {
   return hash.digest('hex');
 }
 
-async function downloadTo(url: string, file: string, options: BundleOptions): Promise<void> {
-  const response = await httpGet(url, options.fetchImpl ?? fetch, 'Koonj bundle');
-  if (!response.body) throw new KoonjError(`The server returned an empty response for ${url}.`);
+async function downloadTo(response: Response, file: string, options: BundleOptions): Promise<void> {
+  if (!response.body) throw new KoonjError(`The server returned an empty response for ${response.url || 'the bundle'}.`);
   const header = response.headers.get('content-length');
   const totalBytes = header ? Number(header) : null;
   let receivedBytes = 0;
@@ -195,8 +242,9 @@ export async function ensureBundle(
     size: manifest.bundle.size,
     rootDirectory: manifest.bundle.rootDirectory,
   };
-  const location = resolveAgainst(manifest.bundle.url, manifestLocation);
-  if (!isRemote(location)) {
+  const fromOci = isOci(manifestLocation);
+  const location = fromOci ? manifestLocation : resolveAgainst(manifest.bundle.url, manifestLocation);
+  if (!fromOci && !isRemote(location)) {
     await extractBundle(toLocalPath(location), destination, expect);
     return { source: 'local' };
   }
@@ -204,7 +252,11 @@ export async function ensureBundle(
   await mkdir(dirname(destination), { recursive: true });
   const temp = join(dirname(destination), `.download-${randomBytes(6).toString('hex')}.tar.gz`);
   try {
-    await downloadTo(location, temp, options);
+    const fetchImpl = options.fetchImpl ?? fetch;
+    const response = fromOci
+      ? await openOciBundle(location, manifest.bundle.sha256, fetchImpl)
+      : await httpGet(location, fetchImpl, 'Koonj bundle');
+    await downloadTo(response, temp, options);
     await extractBundle(temp, destination, expect);
   } finally {
     await rm(temp, { force: true });

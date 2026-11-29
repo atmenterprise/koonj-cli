@@ -1,0 +1,40 @@
+# Installs a real Koonj release with the CLI on a Linux runner and checks that
+# every service is healthy and that koonj-server answers through the console proxy.
+name: E2E
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    # Nightly, to catch a new Koonj release that this CLI cannot install.
+    - cron: '0 4 * * *'
+  workflow_dispatch:
+    inputs:
+      release:
+        description: Koonj release to install (default latest)
+        required: false
+
+concurrency:
+  group: e2e-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  install:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Install Koonj and check it
+        env:
+          RELEASE: ${{ inputs.release }}
+        run: npm run e2e -- ${RELEASE:+--release "$RELEASE"}

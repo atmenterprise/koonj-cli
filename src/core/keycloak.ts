@@ -3,6 +3,42 @@ import type { FetchLike } from './bundle/fetch.js';
 
 export const KOONJ_REALM = 'koonj';
 
+export interface RealmPlaceholder {
+  name: string;
+  /** Text after the colon in `${NAME:default}`; undefined when there is none. */
+  defaultValue: string | undefined;
+}
+
+// Keycloak's import substitution: ${NAME} or ${NAME:default}, resolved from the container's environment.
+const PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_.]*)(?::([^}]*))?\}/g;
+
+export function realmPlaceholders(text: string): RealmPlaceholder[] {
+  const seen = new Map<string, RealmPlaceholder>();
+  for (const match of text.matchAll(PLACEHOLDER)) {
+    if (match[1] && !seen.has(match[1])) seen.set(match[1], { name: match[1], defaultValue: match[2] });
+  }
+  return [...seen.values()];
+}
+
+/** The realm as Keycloak imports it with this environment. Unresolvable placeholders are left as they are. */
+export function renderRealm(text: string, env: Record<string, string | undefined>): string {
+  return text.replace(PLACEHOLDER, (whole, name: string, fallback: string | undefined) => {
+    const value = env[name];
+    if (value !== undefined && value !== '') return value;
+    return fallback ?? whole;
+  });
+}
+
+/**
+ * Placeholders that would reach Keycloak unresolved: no value in .env and no
+ * default. Keycloak would then keep the literal `${…}`, e.g. as a redirect URI.
+ */
+export function unresolvedRealmPlaceholders(text: string, env: Record<string, string | undefined>): string[] {
+  return realmPlaceholders(text)
+    .filter((placeholder) => placeholder.defaultValue === undefined && !env[placeholder.name])
+    .map((placeholder) => placeholder.name);
+}
+
 export interface SeededUser {
   username: string;
   password: string;
