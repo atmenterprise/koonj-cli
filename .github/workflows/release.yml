@@ -5,11 +5,10 @@
 # 2. binaries  standalone executables for macOS, Linux and Windows (Bun)
 # 3. e2e       installs Koonj with the Linux binary on a real Docker host
 # 4. publish   GitHub Release with the binaries + SHA256SUMS, and npm (@appsthatmatter/koonj)
-# 5. homebrew  updates Formula/koonj.rb in the tap (stable releases only)
+#              plus install.sh / install.ps1 for one-line installs
+# 5. installers runs the published one-line installers on macOS, Linux and Windows
 #
-# Needs: secrets.NPM_TOKEN (npm automation token with publish rights to @appsthatmatter),
-#        secrets.HOMEBREW_TAP_TOKEN (fine-grained PAT, contents: write on the tap repository),
-#        vars.HOMEBREW_TAP_REPOSITORY (optional, default appsthatmatter/homebrew-tap).
+# Needs: secrets.NPM_TOKEN (npm automation token with publish rights to @appsthatmatter).
 name: Release
 
 on:
@@ -141,50 +140,59 @@ jobs:
           body: |
             Installs and upgrades **Koonj ${{ needs.verify.outputs.supported }}**.
 
+            macOS and Linux:
             ```sh
-            npm install -g @appsthatmatter/koonj    # Node.js 22+
-            brew install appsthatmatter/tap/koonj   # macOS / Linux
+            curl -fsSL https://github.com/atmenterprise/koonj-cli/releases/download/${{ needs.verify.outputs.version }}/install.sh | KOONJ_VERSION=${{ needs.verify.outputs.version }} sh
             ```
-            Or download the binary for your platform below (no Node.js needed) and check it against `SHA256SUMS.txt`.
+            Windows (PowerShell):
+            ```powershell
+            $env:KOONJ_VERSION='${{ needs.verify.outputs.version }}'; irm https://github.com/atmenterprise/koonj-cli/releases/download/${{ needs.verify.outputs.version }}/install.ps1 | iex
+            ```
+            With Node.js 22+: `npm install -g @appsthatmatter/koonj`. Or download the binary for your platform below and check it against `SHA256SUMS.txt`.
           files: |
             release/koonj-*
             release/SHA256SUMS.txt
+            scripts/install.sh
+            scripts/install.ps1
       - run: npm ci
       - run: npm run build
       - name: Publish to npm
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: npm publish --provenance --access public ${{ needs.verify.outputs.prerelease == 'true' && '--tag next' || '' }}
-      - uses: actions/upload-artifact@v4
-        with:
-          name: sha256sums
-          path: release/SHA256SUMS.txt
 
-  homebrew:
+  # Installs from the published release exactly as the README tells users to.
+  installers:
     needs: [verify, publish]
-    if: needs.verify.outputs.prerelease != 'true'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    env:
+      KOONJ_VERSION: ${{ needs.verify.outputs.version }}
+      BASE: https://github.com/atmenterprise/koonj-cli/releases/download/${{ needs.verify.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
-        with:
-          name: sha256sums
-      - uses: actions/checkout@v4
-        with:
-          repository: ${{ vars.HOMEBREW_TAP_REPOSITORY || 'appsthatmatter/homebrew-tap' }}
-          token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
-          path: tap
-      - name: Update the formula
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
+      - name: curl | sh
+        if: runner.os != 'Windows'
         run: |
           set -euo pipefail
-          mkdir -p tap/Formula
-          node scripts/homebrew-formula.mjs "$VERSION" SHA256SUMS.txt > tap/Formula/koonj.rb
-          cd tap
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add Formula/koonj.rb
-          git diff --cached --quiet && { echo "Formula already up to date"; exit 0; }
-          git commit -m "koonj ${VERSION}"
-          git push
+          curl -fsSL "$BASE/install.sh" | sh
+          OUT=$("$HOME/.local/bin/koonj" --version)
+          [ "$OUT" = "$KOONJ_VERSION" ] || { echo "koonj --version printed '$OUT'" >&2; exit 1; }
+      - name: irm | iex
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          irm "$env:BASE/install.ps1" | iex
+          $out = & "$env:LOCALAPPDATA\Programs\koonj\koonj.exe" --version
+          if ($out -ne $env:KOONJ_VERSION) { throw "koonj --version printed '$out'" }
+          if (([Environment]::GetEnvironmentVariable('Path', 'User') -split ';') -notcontains "$env:LOCALAPPDATA\Programs\koonj") { throw 'install dir not added to PATH' }
+      - name: Windows PowerShell 5.1
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $env:KOONJ_INSTALL_DIR = "$env:RUNNER_TEMP\koonj51"
+          irm "$env:BASE/install.ps1" | iex
+          $out = & "$env:KOONJ_INSTALL_DIR\koonj.exe" --version
+          if ($out -ne $env:KOONJ_VERSION) { throw "koonj --version printed '$out'" }

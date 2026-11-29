@@ -26,7 +26,7 @@ export function assertSupportedBundle(version: string, env: NodeJS.ProcessEnv = 
   throw new KoonjError(
     `Koonj ${version} is not supported by this koonj CLI (${cli.cliVersion} supports Koonj ${cli.range}).`,
     newer
-      ? `Update the CLI (npm install -g ${CLI_PACKAGE}, or brew upgrade koonj), or pick a supported release with --release <version>.`
+      ? `Update the CLI (run its install script again, or npm install -g ${CLI_PACKAGE}), or pick a supported release with --release <version>.`
       : 'Pick a supported release with --release <version>.',
   );
 }

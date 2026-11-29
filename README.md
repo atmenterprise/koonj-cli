@@ -6,12 +6,25 @@ Koonj installs on a laptop or a single server. It serves plain HTTP; TLS and pub
 
 ## Install the CLI
 
+macOS and Linux (x64 or arm64):
+
 ```sh
-npm install -g @appsthatmatter/koonj      # Node.js 22+
-brew install appsthatmatter/tap/koonj     # macOS and Linux, no Node.js needed
+curl -fsSL https://github.com/atmenterprise/koonj-cli/releases/latest/download/install.sh | sh
 ```
 
-Or download the binary for your platform from [Releases](https://github.com/atmenterprise/koonj-cli/releases) and check it against `SHA256SUMS.txt`. The binaries are standalone and need no Node.js. On macOS, a binary downloaded with a browser is quarantined: run `xattr -d com.apple.quarantine koonj` before running it.
+Windows (PowerShell):
+
+```powershell
+irm https://github.com/atmenterprise/koonj-cli/releases/latest/download/install.ps1 | iex
+```
+
+The scripts download the standalone binary for your platform (no Node.js needed) and check it against the release's `SHA256SUMS.txt` before installing it:
+- On macOS and Linux it goes to `~/.local/bin/koonj`.
+- On Windows it goes to `%LOCALAPPDATA%\Programs\koonj\koonj.exe`, which is added to your user PATH.
+
+To pin a version, set `KOONJ_VERSION=0.2.0` (PowerShell: `$env:KOONJ_VERSION='0.2.0'`). To install somewhere else, set `KOONJ_INSTALL_DIR`. To update, run the script again.
+
+With Node.js 22+ you can use npm instead: `npm install -g @appsthatmatter/koonj`. You can also download a binary from [Releases](https://github.com/atmenterprise/koonj-cli/releases) yourself. A binary downloaded with a browser on macOS is quarantined: run `xattr -d com.apple.quarantine koonj` first. Alpine and other musl-based Linux distributions need the npm package.
 
 ## Quick start
 
@@ -135,15 +148,12 @@ The tag starts `.github/workflows/release.yml`:
 1. It checks the tag matches `package.json` and runs all checks.
 2. It builds binaries for macOS (arm64, x64; signed ad hoc), Linux (x64, arm64) and Windows (x64), and smoke-tests them.
 3. It installs Koonj with the Linux binary on a real Docker host.
-4. It publishes the GitHub Release with the binaries and `SHA256SUMS.txt`, then publishes `@appsthatmatter/koonj` to npm with provenance.
-5. It updates `Formula/koonj.rb` in the Homebrew tap.
+4. It publishes the GitHub Release with the binaries, `SHA256SUMS.txt`, `install.sh` and `install.ps1`, then publishes `@appsthatmatter/koonj` to npm with provenance.
+5. It runs the published installers the way users do: `curl | sh` on Linux (x64 and arm64) and macOS, and `irm | iex` in PowerShell 7 and Windows PowerShell 5.1.
 
-Pre-release tags (`0.2.0-rc.1`) are published to npm under `next` and skip Homebrew.
+The `…/releases/latest/download/install.sh` links always serve the newest stable release's scripts. Pre-release tags (`0.2.0-rc.1`) are marked as pre-releases on GitHub, so `latest` skips them. They are published to npm under `next`.
 
-One-time setup:
-- The `NPM_TOKEN` secret: an npm automation token that can publish to `@appsthatmatter`.
-- The tap repository `appsthatmatter/homebrew-tap`. Override it with the `HOMEBREW_TAP_REPOSITORY` variable.
-- The `HOMEBREW_TAP_TOKEN` secret: a fine-grained token with contents write access to the tap.
+One-time setup: an `NPM_TOKEN` secret, an npm automation token that can publish to `@appsthatmatter`.
 
 | Path | Purpose |
 | --- | --- |
@@ -156,7 +166,7 @@ One-time setup:
 | `src/core/docker/` | Detect Docker/Compose and check versions; `Compose` wrapper (pull, up, ps, logs, down) |
 | `src/core/bundle/` | Release manifest schema, download from GitHub Releases or an OCI registry, checksum verification and extraction |
 | `src/core/compat.ts` · `src/build-info.ts` | Which Koonj releases this CLI supports (generated from `package.json`) |
-| `scripts/` | Binary build, e2e test, Homebrew formula generator |
+| `scripts/` | Binary build, e2e test, the `install.sh` / `install.ps1` installers |
 | `src/core/config/` | User config schema, secret generation, `.env` derivation, `.env` reader/writer that keeps comments |
 | `src/core/state/` | Install directory layout and `koonj.json` |
 
