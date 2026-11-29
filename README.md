@@ -1,18 +1,65 @@
-# koonj CLI
+<p align="center">
+  <img src="public/koonj-cli-logo.png" alt="koonj CLI logo" width="160" height="160">
+</p>
 
-Install, configure and run [Koonj](https://github.com/atmenterprise/koonj) on your own machine. The only prerequisite is Docker.
+<h1 align="center">koonj CLI</h1>
+
+<p align="center">
+  Install, configure and run <a href="https://github.com/atmenterprise/koonj">Koonj</a> on your own machine.<br>
+  The only prerequisite is Docker.
+</p>
+
+<p align="center">
+  <a href="https://github.com/atmenterprise/koonj-cli/actions/workflows/ci.yml"><img src="https://github.com/atmenterprise/koonj-cli/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/atmenterprise/koonj-cli/actions/workflows/e2e.yml"><img src="https://github.com/atmenterprise/koonj-cli/actions/workflows/e2e.yml/badge.svg" alt="E2E"></a>
+  <a href="https://github.com/atmenterprise/koonj-cli/releases/latest"><img src="https://img.shields.io/github/v/release/atmenterprise/koonj-cli?label=release" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--2.0-blue" alt="License: GPL-2.0"></a>
+</p>
+
+---
+
+```sh
+curl -fsSL https://github.com/atmenterprise/koonj-cli/releases/latest/download/install.sh | sh
+koonj install
+```
+
+The CLI downloads a verified Koonj release and asks a few questions. It generates every password, starts the whole stack with Docker Compose and waits until each service is healthy. You don't need to edit any compose files or `.env` by hand.
 
 Koonj installs on a laptop or a single server. It serves plain HTTP; TLS and public hostnames are out of scope for now.
 
+## Contents
+
+- [Requirements](#requirements)
+- [Install the CLI](#install-the-cli)
+- [Quick start](#quick-start)
+- [Commands](#commands)
+- [Configuration](#configuration)
+- [Upgrades and backups](#upgrades-and-backups)
+- [Automation and CI](#automation-and-ci)
+- [Secrets](#secrets)
+- [Troubleshooting](#troubleshooting)
+- [Platform notes](#platform-notes)
+- [How it works](#how-it-works)
+- [Contributing](#contributing)
+
+## Requirements
+
+- **Docker.** Docker Desktop on macOS and Windows; Docker Engine or Docker Desktop on Linux. Docker 24+ and Compose 2.17+.
+- **Memory.** At least 4 GB for Docker; 6 GB or more is recommended.
+- **Disk.** About 5 GB free for the images and databases.
+- **Free ports.** Defaults are 80 (console), 8180 (Keycloak) and 5432 (PostgreSQL, bound to this machine only). Add 5080 if you enable OpenObserve.
+
+`koonj doctor` checks all of these before you install.
+
 ## Install the CLI
 
-macOS and Linux (x64 or arm64):
+**macOS and Linux** (x64 or arm64):
 
 ```sh
 curl -fsSL https://github.com/atmenterprise/koonj-cli/releases/latest/download/install.sh | sh
 ```
 
-Windows (PowerShell):
+**Windows** (PowerShell):
 
 ```powershell
 irm https://github.com/atmenterprise/koonj-cli/releases/latest/download/install.ps1 | iex
@@ -22,9 +69,18 @@ The scripts download the standalone binary for your platform (no Node.js needed)
 - On macOS and Linux it goes to `~/.local/bin/koonj`.
 - On Windows it goes to `%LOCALAPPDATA%\Programs\koonj\koonj.exe`, which is added to your user PATH.
 
-To pin a version, set `KOONJ_VERSION=0.2.0` (PowerShell: `$env:KOONJ_VERSION='0.2.0'`). To install somewhere else, set `KOONJ_INSTALL_DIR`. To update, run the script again.
+| Option | macOS / Linux | Windows |
+| --- | --- | --- |
+| Pin a version | `curl … \| KOONJ_VERSION=0.2.0 sh` | `$env:KOONJ_VERSION='0.2.0'; irm … \| iex` |
+| Install elsewhere | `KOONJ_INSTALL_DIR=/usr/local/bin` | `$env:KOONJ_INSTALL_DIR='C:\Tools'` |
 
-With Node.js 22+ you can use npm instead: `npm install -g @appsthatmatter/koonj`. You can also download a binary from [Releases](https://github.com/atmenterprise/koonj-cli/releases) yourself. A binary downloaded with a browser on macOS is quarantined: run `xattr -d com.apple.quarantine koonj` first. Alpine and other musl-based Linux distributions need the npm package.
+To update the CLI, run the script again.
+
+**Other ways to install:**
+- **npm** (Node.js 22+): `npm install -g @appsthatmatter/koonj`. To run without installing: `npx @appsthatmatter/koonj install`.
+- **Manual download:** get the binary and `SHA256SUMS.txt` from [Releases](https://github.com/atmenterprise/koonj-cli/releases). On macOS, a binary downloaded with a browser is quarantined: run `xattr -d com.apple.quarantine koonj` first.
+
+Alpine and other musl-based Linux distributions need the npm package.
 
 ## Quick start
 
@@ -34,161 +90,183 @@ koonj install    # answer a few questions; Koonj starts when it finishes
 koonj open       # open the console
 ```
 
-Without installing anything: `npx @appsthatmatter/koonj install`.
+When the install finishes, Koonj is running with these services:
 
-`install` generates every password and replaces the realm's published default account passwords. It shows the new ones once at the end.
+| Service | Where |
+| --- | --- |
+| Koonj console and API | `http://localhost`, or the host and port you chose |
+| Keycloak (sign-in) | `http://localhost:8180/admin`, user `admin` |
+| koonj-server, transfer and notification workers, PostgreSQL, RabbitMQ | internal |
+| OpenObserve (optional) | `http://localhost:5080/web` |
+
+The realm comes with three accounts: `admin@`, `operator@` and `viewer@appsthatmatter.uk`. Their published default passwords are replaced during the install. The new ones are shown once at the end and saved to `~/.koonj/initial-credentials.txt`. To see the Keycloak admin password, run `koonj config get KEYCLOAK_ADMIN_PASSWORD --reveal`.
 
 ## Commands
 
 | Command | What it does |
 | --- | --- |
-| `doctor [--json]` | Checks Docker and Compose versions, Docker memory, disk space, free ports, the data folder, Linux-containers mode on Windows, and FUSE support on Linux. Exits 1 if any check fails |
-| `install` | Interactive wizard, or `--yes` / `--config file.json` with `--host`, `--ui-port`, `--data-dir`, `--openobserve <email>` |
+| `doctor [--json]` | Checks Docker and Compose versions, Docker memory, disk space, free ports and the data folder. Also checks Linux-containers mode on Windows and FUSE support on Linux. Exits 1 if any check fails |
+| `install` | Interactive wizard, or `--yes` / `--config file.json` with `--host`, `--ui-port`, `--data-dir`, `--openobserve <email>`, `--release <version>` |
 | `start` · `stop` · `restart` | Start (waiting until healthy), stop, or restart the stack |
 | `status [--json]` | Health of every service plus the URLs. Exits 3 when not fully running |
 | `logs [service…] [-f] [--tail n]` | Service logs |
 | `open` | Opens the console in your browser |
-| `mount [--mount-point p]` | Mounts the catalog on this computer through the bundle's host FUSE agent. Runs `run-koonj-fuse.ps1` on Windows (needs WinFsp) and `run-koonj-fuse.sh` elsewhere (macFUSE on macOS). Needs Java 21+. The agent JAR is copied out of the `koonj-fuse` image that matches the install |
+| `mount [--mount-point p]` | Mounts the catalog as a drive or folder on this computer. See [Mounting the catalog](#mounting-the-catalog) |
 | `config get [key] [--reveal]` | Shows settings (`ports.ui`) or `.env` keys (`KOONJ_LOG_LEVEL`). Secrets are masked |
-| `config set <key> <value> [--no-apply]` | Validates a change, re-derives the values that depend on it, and applies it to the running stack, including Keycloak's console URL |
+| `config set <key> <value> [--no-apply]` | Validates a change, updates the values that depend on it, and applies it to the running stack |
 | `config edit` | Opens `.env` in `$EDITOR`, then validates it |
-| `upgrade [--release v]` | Backs up, three-way merges `.env`, pulls and restarts. If the new release fails to start, it offers to roll back |
-| `backup` · `restore [file]` | `pg_dump` of the Koonj and Keycloak databases plus the config. Restore drops and recreates both databases |
-| `uninstall [--purge]` | Removes the containers but keeps the data and settings for a reinstall. `--purge` also deletes volumes and settings. Your data folder and backups are never deleted |
+| `upgrade [--release v]` | Backs up, merges `.env`, pulls and restarts. If the new release fails to start, it offers to roll back |
+| `backup` · `restore [file]` | Backs up the Koonj and Keycloak databases and the configuration, or restores them |
+| `uninstall [--purge]` | Removes the containers but keeps data and settings for a reinstall. `--purge` also deletes the database volumes and settings |
 
-`config set` refuses database, Keycloak and RabbitMQ passwords: those services keep their passwords inside their data volumes, so changing `.env` alone would lock Koonj out. It also refuses values the CLI derives itself, such as `KOONJ_PUBLIC_UI_URL`, and points you to the setting they come from.
+Run `koonj --help` for every option. `koonj` on its own lists the commands and the Koonj releases this CLI supports.
+
+## Configuration
+
+### Install without questions
+
+Pass flags, or a JSON file with `--config`. Flags take precedence over the file.
+
+```sh
+koonj install --yes --host koonj.lan --ui-port 8080 --data-dir /srv/koonj/data
+```
+
+```json
+{
+  "host": "koonj.lan",
+  "ports": { "ui": 8080, "keycloak": 8180 },
+  "dataDir": "/srv/koonj/data",
+  "observability": { "enabled": true, "rootEmail": "ops@example.com" },
+  "smtp": { "host": "smtp.example.com", "port": 587, "username": "koonj", "from": "koonj@example.com", "tls": "STARTTLS" },
+  "smtpPassword": "…"
+}
+```
+
+Use `localhost` for a laptop install: every port stays on this machine. With a host name or IP address, the console and Keycloak can be reached from other machines on the network. PostgreSQL is always bound to this machine only.
+
+### Change settings later
+
+```sh
+koonj config get                      # all settings
+koonj config set ports.ui 8081        # applies it: restarts what is needed, updates Keycloak's redirect URLs
+koonj config set host 192.168.1.20
+koonj config set KOONJ_LOG_LEVEL DEBUG
+```
+
+`config set` updates every value that depends on the one you changed. For example, changing `ports.ui` also updates the console URL, CORS and Keycloak's redirect URIs.
+
+Some values can't be changed with `config set`:
+- **Database, Keycloak and RabbitMQ passwords.** Those services keep their passwords inside their data volumes, so changing `.env` alone would lock Koonj out.
+- **Values the CLI works out itself**, such as `KOONJ_PUBLIC_UI_URL`. It points you to the setting they come from instead.
+
+## Upgrades and backups
+
+```sh
+koonj upgrade                  # to the latest supported release
+koonj upgrade --release 0.3.0
+koonj backup                   # ~/.koonj/backups/koonj-backup-<time>.tar.gz
+koonj restore                  # pick a backup; or: koonj restore <file>
+```
+
+An upgrade takes a backup first (skip it with `--no-backup`). It then merges your `.env` with the new release's template:
+- Your changes and secrets are kept.
+- New settings and changed defaults are added.
+
+If the new release doesn't start, the CLI offers to roll back to the previous files and configuration.
+
+Each CLI version supports a range of Koonj releases. If a release is newer than that range, `install` and `upgrade` ask you to update the CLI first.
 
 ## Automation and CI
 
-- When `CI` is set, or stdout is not a terminal, the CLI never prompts. Progress is printed as one line per step instead of a redrawn spinner. Commands that would ask for confirmation (`upgrade`, `restore`, `uninstall`) need `--yes`. `install` uses its flags and `--config` file.
-- Use `--json` for `doctor`, `status` and `config get`. Exit codes: 0 success, 1 failure, 2 unknown command, 3 Koonj not fully running (`status`).
-- Colours are off with `NO_COLOR=1` or `--no-color`, and forced on with `FORCE_COLOR=1`.
+- When `CI` is set, or stdout is not a terminal, the CLI never prompts. Progress is printed as one line per step.
+- Commands that ask for confirmation (`upgrade`, `restore`, `uninstall`) need `--yes`. `install` uses its flags and `--config` file.
+- Use `--json` for machine-readable output from `doctor`, `status` and `config get`.
+- Exit codes: 0 success, 1 failure, 2 unknown command, 3 Koonj not fully running (`status`).
+- Turn colours off with `NO_COLOR=1` or `--no-color`; force them on with `FORCE_COLOR=1`.
+
+```sh
+koonj install --yes --config koonj.json
+koonj status --json | jq -r .overall      # running | starting | degraded | stopped
+```
 
 ## Secrets
 
-- Secrets are only stored in `deployment/.env` (mode 0600), never in `koonj.json`.
-- `config get` masks them unless you pass `--reveal`, and so does the install review screen. Any secret that appears in an error, log excerpt or progress line is replaced with `••••••••`.
-- `install` replaces the realm's published default passwords. The new ones are shown once in an interactive terminal and always saved to `~/.koonj/initial-credentials.txt` (mode 0600). In CI they are never printed, only the file path is. Move them to a password manager and delete the file. `uninstall --purge` deletes it too.
+- Secrets are only stored in `~/.koonj/deployment/.env` (readable only by you), never in `koonj.json`.
+- `config get` and the install review screen mask secrets unless you pass `--reveal`. Any secret that appears in an error, log excerpt or progress line is replaced with `••••••••`.
+- The replaced account passwords are shown once, in an interactive terminal. They are always saved to `~/.koonj/initial-credentials.txt` (readable only by you), and never printed in CI. Move them to a password manager, then delete the file.
 
-## When something goes wrong
+## Troubleshooting
+
+Start with `koonj doctor` and `koonj status`.
 
 The CLI recognises common Docker failures and says what to do instead of showing Docker's raw output:
 
-- Docker not running, or your user not allowed to use it
-- A port already in use. It names the setting to change, for example `koonj config set ports.keycloak 8181`
-- The Docker Hub pull rate limit, or an image that isn't published
-- No network, a full disk, or a data folder Docker Desktop isn't sharing
+| Problem | What the CLI tells you |
+| --- | --- |
+| Docker isn't running, or your user can't use it | How to start it, or how to join the `docker` group |
+| A port is already in use | The setting to change, for example `koonj config set ports.keycloak 8181` |
+| Docker Hub pull rate limit | Sign in with `docker login`, or wait |
+| An image or release isn't published | Check the version, or choose another with `--release` |
+| No network, a full disk, or a data folder Docker Desktop can't access | The setting or command that fixes it |
 
-When a service fails its health check, the CLI shows the error lines from that service's log and explains common causes: wrong passwords for an existing volume, running out of memory, or a service it depends on being down.
+When a service fails its health check, the CLI shows the error lines from its log. It also explains the common causes: passwords that don't match an existing database volume, running out of memory, or a service it depends on being down. For the full log, run `koonj logs -f <service>`.
 
-`install` also refuses to start if Docker already has Koonj volumes under the same project name but there's no `.env` for them. This happens, for example, after running the assembly by hand. New passwords would be rejected by those volumes, so it tells you how to keep, separate or discard that data.
+If Docker already has Koonj data from another install, for example from running the compose files by hand, `install` stops before changing anything. It explains how to keep that data, install alongside it (`KOONJ_PROJECT_NAME=koonj2`) or remove it.
 
-## Windows
+To print stack traces for unexpected errors, set `KOONJ_DEBUG=1`.
 
-Install Docker Desktop with the WSL 2 backend and Linux containers.
-- Host paths such as `C:\Users\me\.koonj\data` are written to `.env` as `C:/Users/me/.koonj/data`, which is the form Docker Desktop's bind mounts accept.
-- `koonj open` uses PowerShell's `Start-Process`.
-- The FUSE and SMB gateway containers need a Linux Docker host. On Windows and macOS, use `koonj mount` instead. It mounts the catalog on drive `K:` by default.
+## Platform notes
+
+### Windows
+
+- Use Docker Desktop with the WSL 2 backend and **Linux containers**. `koonj doctor` reports a failure if it's set to Windows containers.
+- Paths such as `C:\Users\me\.koonj\data` are passed to Docker in the form Docker Desktop expects.
+
+### macOS
+
+- If the data folder is outside your home directory, add it under Docker Desktop → Settings → Resources → File sharing.
+
+### Mounting the catalog
+
+On Linux, the installer can also run the FUSE and SMB gateway containers. On any platform, `koonj mount` mounts the catalog on this computer through Koonj's host FUSE agent:
+- **Mount point:** drive `K:` on Windows; `~/Koonj` on macOS and Linux.
+- **Needs:** Java 21+, plus WinFsp on Windows or macFUSE on macOS.
+- **Setup:** the CLI copies the agent from the `koonj-fuse` image that matches your install and signs it in. Leave the command running; press Ctrl-C to unmount.
 
 ## How it works
 
-The CLI configures and drives `docker compose`. It does not replace it.
+The CLI configures and drives `docker compose`. It doesn't replace it.
 
-1. It downloads a release's `manifest.json` and the matching `koonj-cli-<version>.tar.gz` bundle from GitHub Releases, then verifies the checksum. If GitHub can't be reached, it uses the copy published as an OCI artifact on Docker Hub (`appsthatmatter/koonj-cli:<version>`). That copy is verified the same way.
-2. It turns a few answers (host, ports, data directory, optional observability/SMTP/FUSE) into a complete `.env`, generating strong secrets and deriving the values that must agree with each other.
-3. It runs `docker compose` with the right files and profiles. The Koonj images (`appsthatmatter/koonj-*`) are pulled from Docker Hub.
+1. **Download.** It gets a release's `manifest.json` and bundle (the compose files, `.env` template and Keycloak realm) from [GitHub Releases](https://github.com/atmenterprise/koonj/releases). If GitHub can't be reached, it uses the copy on Docker Hub (`appsthatmatter/koonj-cli`). Either way, the bundle is checked against its SHA-256 before use.
+2. **Configure.** It turns your answers into a complete `.env`. It generates strong secrets and works out the values that must agree with each other: URLs, CORS, redirect URIs and bind addresses.
+3. **Run.** It runs `docker compose` with the right files and profiles. The Koonj images (`appsthatmatter/koonj-*`) come from Docker Hub.
 
-The generated deployment is an ordinary compose project, so `docker compose` in `~/.koonj/deployment` keeps working even without the CLI.
+The deployment is an ordinary compose project, so `docker compose` in `~/.koonj/deployment` still works without the CLI.
 
 ```
-~/.koonj/                 (override with KOONJ_HOME)
-  koonj.json              install state and config (no secrets)
-  releases/<version>/     pristine bundles, the merge base for upgrades
-  deployment/             live compose project + generated .env (mode 0600)
-  data/                   default data directory mounted into koonj-server
+~/.koonj/                  (change with KOONJ_HOME)
+  koonj.json               install state and settings (no secrets)
+  deployment/              the live compose project and its .env
+  releases/<version>/      downloaded releases, used when upgrading
+  data/                    default data folder
   backups/
-  initial-credentials.txt replaced default passwords (mode 0600; delete after saving them)
+  initial-credentials.txt  replaced account passwords (delete after saving them)
 ```
 
-## Development
+### Environment variables
 
-Requires Node.js 22+ and Docker (for manual testing).
-
-```sh
-npm install
-npm run dev -- --help     # run from source
-npm run check             # typecheck + lint + tests
-npm run build             # compile to dist/
-npm run build:binaries    # standalone executables in release/ (needs Bun)
-npm run e2e               # install a real release on Docker, check it, remove it
-```
-
-`npm run e2e -- --manifest ./manifest.json` tests an unreleased bundle, and `--keep` leaves the stack running. The e2e test uses its own `KOONJ_HOME` and the Compose project `koonj-e2e`, so it never touches a real install. CI runs it on every push and pull request, and nightly (`.github/workflows/e2e.yml`). It fails until a Koonj release with a CLI bundle is published.
-
-Snapshot tests (`test/snapshots.test.tsx`) record what each screen prints. After an intended change, update them with `npx vitest run -u` and review the diff.
-
-### Supported Koonj releases
-
-Each CLI version declares which Koonj releases it can install, in `package.json`:
-
-```json
-"koonj": { "supportedBundles": ">=0.1.0 <1.0.0" }
-```
-
-`install` and `upgrade` refuse other releases and ask for a CLI update. `koonj` with no arguments shows the range. When a Koonj release changes the bundle in a way this CLI doesn't handle (new required settings, new steps), narrow the range and release the CLI. `KOONJ_ALLOW_UNSUPPORTED=1` overrides the check, for testing release candidates.
-
-### Releasing
-
-```sh
-npm version 0.2.0         # updates package.json and src/build-info.ts, tags 0.2.0
-git push --follow-tags
-```
-
-The tag starts `.github/workflows/release.yml`:
-1. It checks the tag matches `package.json` and runs all checks.
-2. It builds binaries for macOS (arm64, x64; signed ad hoc), Linux (x64, arm64) and Windows (x64), and smoke-tests them.
-3. It installs Koonj with the Linux binary on a real Docker host.
-4. It publishes the GitHub Release with the binaries, `SHA256SUMS.txt`, `install.sh` and `install.ps1`, then publishes `@appsthatmatter/koonj` to npm with provenance.
-5. It runs the published installers the way users do: `curl | sh` on Linux (x64 and arm64) and macOS, and `irm | iex` in PowerShell 7 and Windows PowerShell 5.1.
-
-The `…/releases/latest/download/install.sh` links always serve the newest stable release's scripts. Pre-release tags (`0.2.0-rc.1`) are marked as pre-releases on GitHub, so `latest` skips them. They are published to npm under `next`.
-
-One-time setup: an `NPM_TOKEN` secret, an npm automation token that can publish to `@appsthatmatter`.
-
-| Path | Purpose |
+| Variable | Purpose |
 | --- | --- |
-| `src/cli.tsx` | Entry point: argument parsing and command routing |
-| `src/commands/` | One Ink screen per command, including the install wizard questions |
-| `src/ui/` | Shared Ink components: task list, prompts, wizard |
-| `src/plain.ts` | Commands that hand the terminal to another program or print JSON |
-| `src/core/ops/` | The operations (install, upgrade, backup, config, …). They report progress as task events and contain no UI code |
-| `src/core/keycloak.ts` | Keycloak admin REST client for the post-install steps |
-| `src/core/docker/` | Detect Docker/Compose and check versions; `Compose` wrapper (pull, up, ps, logs, down) |
-| `src/core/bundle/` | Release manifest schema, download from GitHub Releases or an OCI registry, checksum verification and extraction |
-| `src/core/compat.ts` · `src/build-info.ts` | Which Koonj releases this CLI supports (generated from `package.json`) |
-| `scripts/` | Binary build, e2e test, the `install.sh` / `install.ps1` installers |
-| `src/core/config/` | User config schema, secret generation, `.env` derivation, `.env` reader/writer that keeps comments |
-| `src/core/state/` | Install directory layout and `koonj.json` |
+| `KOONJ_HOME` | Where Koonj is installed (default `~/.koonj`) |
+| `KOONJ_PROJECT_NAME` | Docker Compose project name (default `koonj`); lets several installs run side by side |
+| `KOONJ_RELEASES_URL` | Use only this release source: an `https://` mirror or `oci://<registry>/<repository>` |
+| `KOONJ_DEBUG` | Show stack traces for unexpected errors |
+| `CI` | Never prompt; print progress line by line |
+| `NO_COLOR` / `FORCE_COLOR` | Turn colours off or on |
 
-`src/core` has no UI code. Every module that shells out takes an injectable runner, so it can be tested without Docker.
+## Contributing
 
-### Release manifest
-
-`src/core/bundle/manifest.ts` mirrors the manifest that `koonj/.github/workflows/cd.yml` publishes. Change the two together. The same workflow pushes the bundle to Docker Hub with `oras`, using the media types in `src/core/bundle/oci.ts`.
-
-### Environment
-
-| Variable | Default |
-| --- | --- |
-| `KOONJ_HOME` | `~/.koonj` |
-| `KOONJ_RELEASES_URL` | GitHub Releases, then `oci://docker.io/appsthatmatter/koonj-cli`. Set an `https://` mirror or an `oci://<registry>/<repository>` to use only that |
-| `KOONJ_ALLOW_UNSUPPORTED` | unset (`1` installs releases outside the supported range) |
-| `KOONJ_PROJECT_NAME` | `koonj` (Compose project name; lets several installs run side by side) |
-| `KOONJ_DEBUG` | unset (set it to show stack traces for unexpected errors) |
-| `CI` | unset (when set: no prompts, line-by-line progress) |
-| `NO_COLOR` / `FORCE_COLOR` | unset (turn colours off or on) |
-
-To test against a bundle that isn't released yet, write a `manifest.json` next to the tarball and run `koonj install --manifest ./manifest.json`.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, tests and the release process.
 
 ## License
 

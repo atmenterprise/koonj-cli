@@ -1,0 +1,83 @@
+# Contributing to the koonj CLI
+
+## Development
+
+Requires Node.js 22+, and Docker for manual and end-to-end testing. Building the standalone binaries also needs [Bun](https://bun.sh).
+
+```sh
+npm install
+npm run dev -- --help     # run from source
+npm run check             # typecheck + lint + tests
+npm run build             # compile to dist/
+npm run build:binaries    # standalone executables in release/
+npm run e2e               # install a real release on Docker, check it, remove it
+```
+
+To try an unreleased Koonj bundle, write a `manifest.json` next to the tarball and run `npm run dev -- install --manifest ./manifest.json`. Use your own `KOONJ_HOME` and `KOONJ_PROJECT_NAME` so it doesn't touch a real install.
+
+### Layout
+
+| Path | Purpose |
+| --- | --- |
+| `src/main.ts` | Entry point: applies `NO_COLOR`, then loads the CLI |
+| `src/cli.tsx` | Argument parsing and command routing |
+| `src/commands/` | One Ink screen per command, including the install wizard questions |
+| `src/ui/` | Shared Ink components: task list, prompts, wizard |
+| `src/plain.ts` | Commands that hand the terminal to another program or print JSON |
+| `src/core/ops/` | The operations (install, upgrade, backup, config, mount, …). They report progress as task events and contain no UI code |
+| `src/core/docker/` | Detect Docker/Compose and check versions; `Compose` wrapper (pull, up, ps, logs, down) |
+| `src/core/bundle/` | Release manifest schema, download from GitHub Releases or an OCI registry, checksum verification and extraction |
+| `src/core/config/` | Config schema, secret generation, `.env` derivation, `.env` reader/writer that keeps comments, three-way merge |
+| `src/core/keycloak.ts` | Keycloak admin REST client and realm placeholder handling |
+| `src/core/diagnose.ts` | Turns Docker errors and service logs into actionable messages |
+| `src/core/redact.ts` | Masks known secrets in everything the CLI prints |
+| `src/core/compat.ts`, `src/build-info.ts` | Which Koonj releases this CLI supports (generated from `package.json`) |
+| `src/core/state/` | Install directory layout and `koonj.json` |
+| `scripts/` | Binary build, e2e test, `install.sh` / `install.ps1` |
+
+`src/core` has no UI code. Every module that shells out takes an injectable runner, so it can be tested without Docker.
+
+### Tests
+
+- **Unit tests:** `test/core/`. They cover config derivation across install scenarios, the `.env` merge, realm rendering, the OCI mirror, error diagnosis and redaction.
+- **Snapshot tests:** `test/snapshots.test.tsx` records what each screen prints. After an intended change, update the snapshots with `npx vitest run -u` and review the diff.
+- **End-to-end:** `npm run e2e` installs a real release with the built CLI. It checks that every service is healthy and that koonj-server answers through the console proxy. It also runs a backup and a restart, then removes everything.
+  - `--manifest <path>` tests an unreleased bundle, and `--keep` leaves the stack running.
+  - To test a binary, set `KOONJ_E2E_CLI=release/koonj-<version>-<os>-<arch>`.
+  - It uses its own `KOONJ_HOME` and the Compose project `koonj-e2e`.
+  - CI runs it on every push and pull request, and nightly (`.github/workflows/e2e.yml`).
+
+### Release manifest and bundle
+
+`src/core/bundle/manifest.ts` mirrors the manifest that `koonj/.github/workflows/cd.yml` publishes. Change the two together.
+
+The same workflow pushes the bundle to Docker Hub (`appsthatmatter/koonj-cli`) with `oras`, using the media types in `src/core/bundle/oci.ts`. The CLI falls back to it when GitHub Releases can't be reached.
+
+### Supported Koonj releases
+
+Each CLI version declares which Koonj releases it can install, in `package.json`:
+
+```json
+"koonj": { "supportedBundles": ">=0.1.0 <1.0.0" }
+```
+
+`install` and `upgrade` refuse other releases and ask for a CLI update. When a Koonj release changes the bundle in a way this CLI doesn't handle (new required settings, new steps), narrow the range and release the CLI. `KOONJ_ALLOW_UNSUPPORTED=1` overrides the check, for testing release candidates.
+
+## Releasing
+
+```sh
+npm version 0.2.0         # updates package.json and src/build-info.ts, tags 0.2.0
+git push --follow-tags
+```
+
+Tags are bare versions, like Koonj's. The tag starts `.github/workflows/release.yml`:
+
+1. It checks the tag matches `package.json` and runs all checks.
+2. It builds binaries for macOS (arm64 and x64; signed ad hoc), Linux (x64 and arm64) and Windows (x64), and smoke-tests them.
+3. It installs Koonj with the Linux binary on a real Docker host.
+4. It publishes the GitHub Release with the binaries, `SHA256SUMS.txt`, `install.sh` and `install.ps1`, then publishes `@appsthatmatter/koonj` to npm with provenance.
+5. It runs the published installers the way users do: `curl | sh` on Linux and macOS, and `irm | iex` in PowerShell 7 and Windows PowerShell 5.1.
+
+The `…/releases/latest/download/install.sh` links always serve the newest stable release. Pre-release tags such as `0.2.0-rc.1` are marked as pre-releases on GitHub, so `latest` skips them. They are published to npm under `next`.
+
+One-time setup: an `NPM_TOKEN` repository secret, an npm automation token that can publish to `@appsthatmatter`.
