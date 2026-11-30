@@ -77,7 +77,7 @@ ${COMMANDS.map((command) => `    ${command.usage.padEnd(width)}${command.summary
   Environment
     KOONJ_HOME             Where Koonj is installed (default ~/.koonj)
     KOONJ_RELEASES_URL     Where releases come from: an https base or oci://<registry>/<repo>
-                           (default GitHub Releases, then the Docker Hub mirror)
+                           (default oci://docker.io/appsthatmatter/koonj-cli)
     KOONJ_PROJECT_NAME     Docker Compose project name (default koonj)
     KOONJ_DEBUG            Show stack traces for unexpected errors
     CI                     When set, never prompt and print plain progress lines

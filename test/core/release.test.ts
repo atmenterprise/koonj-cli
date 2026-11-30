@@ -81,16 +81,17 @@ describe('OCI references', () => {
 });
 
 describe('release sources', () => {
-  it('tries GitHub Releases, then the Docker Hub mirror', () => {
-    expect(releaseCandidates({ release: '0.1.0' }, {})).toEqual([
+  it('downloads from Docker Hub unless told otherwise', () => {
+    expect(releaseCandidates({ release: '0.1.0' }, {})).toEqual(['oci://docker.io/appsthatmatter/koonj-cli:0.1.0']);
+    expect(releaseCandidates({}, {})).toEqual(['oci://docker.io/appsthatmatter/koonj-cli:latest']);
+    expect(releaseCandidates({ release: '0.1.0' }, { KOONJ_RELEASES_URL: 'https://github.com/atmenterprise/koonj/releases' })).toEqual([
       'https://github.com/atmenterprise/koonj/releases/download/0.1.0/manifest.json',
-      'oci://docker.io/appsthatmatter/koonj-cli:0.1.0',
     ]);
     expect(releaseCandidates({}, { KOONJ_RELEASES_URL: 'oci://ghcr.io/me/koonj-cli' })).toEqual(['oci://ghcr.io/me/koonj-cli:latest']);
     expect(releaseCandidates({ manifest: './m.json' }, {})).toEqual(['./m.json']);
   });
 
-  it('installs from the mirror when GitHub is unreachable, verifying every download', async () => {
+  it('installs from Docker Hub, verifying every download', async () => {
     const { tarball, manifest } = await bundle('0.1.0');
     const layers = [
       { mediaType: MEDIA_TYPES.bundle, digest: `sha256:${sha(tarball)}` },
@@ -98,7 +99,7 @@ describe('release sources', () => {
     ];
     const registry = fakeRegistry({ [`sha256:${sha(tarball)}`]: tarball, [`sha256:${sha(manifest)}`]: manifest }, layers);
     const fetchImpl: FetchLike = async (input, init) => {
-      if (String(input).startsWith('https://github.com/')) throw new TypeError('fetch failed');
+      if (String(input).startsWith('https://github.com/')) throw new Error('GitHub must not be contacted');
       return registry(input, init);
     };
 
@@ -133,10 +134,12 @@ describe('release sources', () => {
 
   it('reports the first failure when no source has the release', async () => {
     const fetchImpl: FetchLike = async (input) =>
-      String(input).startsWith('https://github.com/') ? new Response('', { status: 404 }) : fakeRegistry({}, [])(input);
-    const error = (await locateRelease(releaseCandidates({ release: '9.9.9' }, {}), fetchImpl).catch((e: unknown) => e)) as Error & { hint?: string };
-    expect(error.message).toMatch(/github\.com.*HTTP 404/);
-    expect(error.hint).toMatch(/Docker Hub mirror/);
+      String(input).startsWith('https://a.test/') ? new Response('', { status: 404 }) : new Response('', { status: 500 });
+    const error = (await locateRelease(['https://a.test/manifest.json', 'https://b.test/manifest.json'], fetchImpl).catch((e: unknown) => e)) as Error & {
+      hint?: string;
+    };
+    expect(error.message).toMatch(/a\.test.*HTTP 404/);
+    expect(error.hint).toMatch(/Check that this Koonj version exists/);
   });
 });
 

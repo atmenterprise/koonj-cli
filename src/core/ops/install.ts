@@ -2,7 +2,6 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { z } from 'zod';
 import { ensureBundle, locateRelease, releaseCandidates, type ReleaseLocation } from '../bundle/fetch.js';
-import { isOci } from '../bundle/oci.js';
 import { assertSupportedBundle } from '../compat.js';
 import { keycloakUrl, secretsFromEnv, uiUrl } from '../config/derive.js';
 import { applyEnv, envToRecord, parseEnv } from '../config/envfile.js';
@@ -208,7 +207,7 @@ export async function install(options: InstallOptions, deps: Deps, emit: Emit): 
   const warnings: string[] = [];
 
   const { manifest, location }: ReleaseLocation = await task(emit, 'manifest', 'Find the Koonj release', () => findRelease(options, deps), (found) =>
-    `version ${found.manifest.version}${isOci(found.location) ? ', from the Docker Hub mirror' : ''}`,
+    `version ${found.manifest.version}`,
   );
   const config = parseConfig({ ...options.config, version: manifest.version });
 

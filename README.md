@@ -237,7 +237,7 @@ On Linux, the installer can also run the FUSE and SMB gateway containers. On any
 
 The CLI configures and drives `docker compose`. It doesn't replace it.
 
-1. **Download.** It gets a release's `manifest.json` and bundle (the compose files, `.env` template and Keycloak realm) from [GitHub Releases](https://github.com/atmenterprise/koonj/releases). If GitHub can't be reached, it uses the copy on Docker Hub (`appsthatmatter/koonj-cli`). Either way, the bundle is checked against its SHA-256 before use.
+1. **Download.** It gets a release's `manifest.json` and bundle (the compose files, `.env` template and Keycloak realm) from Docker Hub, where each release is published as the OCI artifact `appsthatmatter/koonj-cli:<version>`. Set `KOONJ_RELEASES_URL` to use another registry or an https mirror. The bundle is checked against its SHA-256 before use.
 2. **Configure.** It turns your answers into a complete `.env`. It generates strong secrets and works out the values that must agree with each other: URLs, CORS, redirect URIs and bind addresses.
 3. **Run.** It runs `docker compose` with the right files and profiles. The Koonj images (`appsthatmatter/koonj-*`) come from Docker Hub.
 

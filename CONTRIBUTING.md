@@ -26,7 +26,7 @@ To try an unreleased Koonj bundle, write a `manifest.json` next to the tarball a
 | `src/plain.ts` | Commands that hand the terminal to another program or print JSON |
 | `src/core/ops/` | The operations (install, upgrade, backup, config, mount, …). They report progress as task events and contain no UI code |
 | `src/core/docker/` | Detect Docker/Compose and check versions; `Compose` wrapper (pull, up, ps, logs, down) |
-| `src/core/bundle/` | Release manifest schema, download from GitHub Releases or an OCI registry, checksum verification and extraction |
+| `src/core/bundle/` | Release manifest schema, download from an OCI registry (Docker Hub by default) or an https base, checksum verification and extraction |
 | `src/core/config/` | Config schema, secret generation, `.env` derivation, `.env` reader/writer that keeps comments, three-way merge |
 | `src/core/keycloak.ts` | Keycloak admin REST client and realm placeholder handling |
 | `src/core/diagnose.ts` | Turns Docker errors and service logs into actionable messages |
@@ -52,7 +52,7 @@ To try an unreleased Koonj bundle, write a `manifest.json` next to the tarball a
 
 `src/core/bundle/manifest.ts` mirrors the manifest that `koonj/.github/workflows/cd.yml` publishes. Change the two together.
 
-The same workflow pushes the bundle to Docker Hub (`appsthatmatter/koonj-cli`) with `oras`, using the media types in `src/core/bundle/oci.ts`. The CLI falls back to it when GitHub Releases can't be reached.
+The same workflow pushes the bundle to Docker Hub (`appsthatmatter/koonj-cli`) with `oras`, using the media types in `src/core/bundle/oci.ts`. This is where the CLI downloads releases from: the koonj repository is private, so its GitHub Releases can't be fetched anonymously.
 
 ### Supported Koonj releases
 

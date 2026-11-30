@@ -11,8 +11,12 @@ import { isNodeError } from '../fs.js';
 import { parseManifest, type Manifest } from './manifest.js';
 import { DEFAULT_OCI_REPOSITORY, fetchOciManifest, isOci, ociReleaseRef, openOciBundle } from './oci.js';
 
-/** GitHub Releases of the koonj repository. Override with KOONJ_RELEASES_URL (e.g. a mirror). */
-export const DEFAULT_RELEASES_URL = 'https://github.com/atmenterprise/koonj/releases';
+/**
+ * Where releases come from by default: the Docker Hub OCI repository the koonj CD workflow
+ * publishes to. The koonj repository is private, so its GitHub Releases can't be downloaded
+ * anonymously. Override with KOONJ_RELEASES_URL (an https base or another oci:// repository).
+ */
+export const DEFAULT_RELEASES_URL = DEFAULT_OCI_REPOSITORY;
 
 /** Marker written inside an extracted bundle, holding the tarball's SHA-256. */
 const MARKER = '.koonj-bundle';
@@ -101,17 +105,15 @@ export interface ReleaseLocation {
 }
 
 /**
- * The places to look for a release, in order. With no explicit manifest or
- * KOONJ_RELEASES_URL, GitHub Releases first and the Docker Hub mirror second.
+ * The places to look for a release, in order: an explicit manifest, or the release
+ * in KOONJ_RELEASES_URL (default Docker Hub).
  */
 export function releaseCandidates(options: { release?: string; manifest?: string }, env: NodeJS.ProcessEnv): string[] {
   if (options.manifest !== undefined) return [options.manifest];
-  const version = options.release ?? 'latest';
-  if (env.KOONJ_RELEASES_URL?.trim()) return [manifestUrl(version, releasesBaseUrl(env))];
-  return [manifestUrl(version, DEFAULT_RELEASES_URL), manifestUrl(version, DEFAULT_OCI_REPOSITORY)];
+  return [manifestUrl(options.release ?? 'latest', releasesBaseUrl(env))];
 }
 
-/** Finds a release's manifest, falling back to the mirror when the first source fails. */
+/** Finds a release's manifest, trying each candidate in turn and reporting the first failure. */
 export async function locateRelease(candidates: readonly string[], fetchImpl: FetchLike = fetch): Promise<ReleaseLocation> {
   let first: unknown;
   for (const location of candidates) {
@@ -120,11 +122,6 @@ export async function locateRelease(candidates: readonly string[], fetchImpl: Fe
     } catch (error) {
       first ??= error;
     }
-  }
-  if (candidates.length > 1 && first instanceof KoonjError) {
-    throw new KoonjError(first.message, `${first.hint ? `${first.hint} ` : ''}The Docker Hub mirror (${DEFAULT_OCI_REPOSITORY}) did not have it either.`, {
-      cause: first,
-    });
   }
   throw first;
 }

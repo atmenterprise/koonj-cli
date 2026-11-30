@@ -9,7 +9,7 @@ import { KoonjError } from '../errors.js';
 import type { FetchLike } from './fetch.js';
 
 export const OCI_SCHEME = 'oci://';
-/** The Docker Hub mirror of the GitHub releases. */
+/** The Docker Hub repository the koonj CD workflow publishes release bundles to. */
 export const DEFAULT_OCI_REPOSITORY = 'oci://docker.io/appsthatmatter/koonj-cli';
 
 export const MEDIA_TYPES = {

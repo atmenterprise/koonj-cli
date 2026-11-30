@@ -6,7 +6,7 @@ Guidance for coding agents working on the koonj CLI. For the full layout, tests 
 
 A TypeScript + React ([Ink](https://github.com/vadimdemedes/ink)) command-line tool. It downloads a Koonj release bundle, generates its `.env`, and drives `docker compose` to install, configure, upgrade, back up and remove Koonj on a laptop or single server. Docker is the only prerequisite for users.
 
-- **Upstream:** Koonj itself lives in `../koonj` (repository `atmenterprise/koonj`). Its `.github/workflows/cd.yml` publishes the bundle and `manifest.json` this CLI consumes, to GitHub Releases and to Docker Hub as the OCI artifact `appsthatmatter/koonj-cli`.
+- **Upstream:** Koonj itself lives in `../koonj` (repository `atmenterprise/koonj`). Its `.github/workflows/cd.yml` publishes the bundle and `manifest.json` to GitHub Releases (private) and to Docker Hub as the OCI artifact `appsthatmatter/koonj-cli`, which is where this CLI downloads from.
 - **Distribution:** standalone Bun binaries (installed with `scripts/install.sh` / `scripts/install.ps1`) and npm (`@appsthatmatter/koonj`).
 - **Scope:** local and single-server installs over plain HTTP. No TLS or reverse proxy.
 
