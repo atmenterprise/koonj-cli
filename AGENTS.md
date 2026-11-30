@@ -71,7 +71,7 @@ tar --exclude=node_modules --exclude=dist --exclude=.git -cf - . | docker run --
 - **Ink in CI:** without a TTY, Ink prints only `<Static>` content as it goes; everything else appears at exit. That's why `TaskList` switches to an append-only log and `Heading` renders nothing when `liveOutput` is false. Test both modes (`UiProvider`).
 - **Binaries have no `package.json`.**
   - The version and supported bundle range come from `src/build-info.ts`, which `scripts/sync-build-info.mjs` generates. Never edit it by hand.
-  - `npm version` regenerates it, and a test fails if it's stale.
+  - `npm version` (which the Release workflow runs) regenerates it, and a test fails if it's stale.
   - `scripts/build-binaries.ts` stubs `react-devtools-core`; don't remove the stub.
 - **Upstream contract:**
   - `src/core/bundle/manifest.ts` and the OCI media types in `src/core/bundle/oci.ts` mirror `../koonj/.github/workflows/cd.yml`. Change them together.
@@ -90,4 +90,4 @@ tar --exclude=node_modules --exclude=dist --exclude=.git -cf - . | docker run --
 ## Git and releases
 
 - Commit or push only when asked. Never commit `.env` files, credentials or anything under `release/`.
-- Releases are cut by `npm version <x.y.z>` and `git push --follow-tags`. Tags are bare versions with no `v` prefix (see `.npmrc`). `.github/workflows/release.yml` does the rest. See CONTRIBUTING.md.
+- Releases are cut only from GitHub Actions: run the Release workflow (`.github/workflows/release.yml`) on `main` with a bare version such as `0.2.0`. It bumps the version, tags and publishes. Never create or push release tags locally. See CONTRIBUTING.md.

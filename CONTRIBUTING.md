@@ -66,19 +66,16 @@ Each CLI version declares which Koonj releases it can install, in `package.json`
 
 ## Releasing
 
-```sh
-npm version 0.2.0         # updates package.json and src/build-info.ts, tags 0.2.0
-git push --follow-tags
-```
+Releases are made from GitHub Actions, never from a laptop. Open **Actions → Release → Run workflow**, keep the branch on `main`, and enter the version, for example `0.2.0`. Versions are bare, like Koonj's: no `v` prefix. `.github/workflows/release.yml` then:
 
-Tags are bare versions, like Koonj's. The tag starts `.github/workflows/release.yml`:
-
-1. It checks the tag matches `package.json` and runs all checks.
+1. Checks the version is new and not older than `package.json`. If it differs, it sets it in `package.json` and `src/build-info.ts` (as `npm version` would). It runs all checks, then commits the bump to `main` as `Release <version>`.
 2. It builds binaries for macOS (arm64 and x64; signed ad hoc), Linux (x64 and arm64) and Windows (x64), and smoke-tests them.
 3. It installs Koonj with the Linux binary on a real Docker host.
-4. It publishes the GitHub Release with the binaries, `SHA256SUMS.txt`, `install.sh` and `install.ps1`, then publishes `@appsthatmatter/koonj` to npm with provenance.
+4. It creates the tag on the release commit and publishes the GitHub Release with the binaries, `SHA256SUMS.txt`, `install.sh` and `install.ps1`, then publishes `@appsthatmatter/koonj` to npm with provenance.
 5. It runs the published installers the way users do: `curl | sh` on Linux and macOS, and `irm | iex` in PowerShell 7 and Windows PowerShell 5.1.
 
-The `…/releases/latest/download/install.sh` links always serve the newest stable release. Pre-release tags such as `0.2.0-rc.1` are marked as pre-releases on GitHub, so `latest` skips them. They are published to npm under `next`.
+The `…/releases/latest/download/install.sh` links always serve the newest stable release. Pre-release versions such as `0.2.0-rc.1` are marked as pre-releases on GitHub, so `latest` skips them. They are published to npm under `next`.
 
-One-time setup: an `NPM_TOKEN` repository secret, an npm automation token that can publish to `@appsthatmatter`.
+The tag is created only after every check passes. If a job before `publish` fails, fix the problem on `main` and run the workflow again with the same version. If `publish` itself fails partway (for example on npm, after the tag exists), use **Re-run failed jobs** on that run instead.
+
+One-time setup: an `NPM_TOKEN` repository secret, an npm automation token that can publish to `@appsthatmatter`. If `main` is protected, allow GitHub Actions to push to it, so the version bump can be committed.
