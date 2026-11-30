@@ -71,11 +71,14 @@ Releases are made from GitHub Actions, never from a laptop. Open **Actions → R
 1. Checks the version is new and not older than `package.json`. If it differs, it sets it in `package.json` and `src/build-info.ts` (as `npm version` would). It runs all checks, then commits the bump to `main` as `Release <version>`.
 2. It builds binaries for macOS (arm64 and x64; signed ad hoc), Linux (x64 and arm64) and Windows (x64), and smoke-tests them.
 3. It installs Koonj with the Linux binary on a real Docker host.
-4. It creates the tag on the release commit and publishes the GitHub Release with the binaries, `SHA256SUMS.txt`, `install.sh` and `install.ps1`, then publishes `@appsthatmatter/koonj` to npm with provenance.
+4. It creates the tag on the release commit and publishes the GitHub Release with the binaries, `SHA256SUMS.txt`, `install.sh` and `install.ps1`, then publishes `@appsthatmatter/koonj` to npm with [trusted publishing](https://docs.npmjs.com/trusted-publishers). There is no npm token: npm accepts the workflow's GitHub OIDC identity and adds provenance automatically.
 5. It runs the published installers the way users do: `curl | sh` on Linux and macOS, and `irm | iex` in PowerShell 7 and Windows PowerShell 5.1.
 
 The `…/releases/latest/download/install.sh` links always serve the newest stable release. Pre-release versions such as `0.2.0-rc.1` are marked as pre-releases on GitHub, so `latest` skips them. They are published to npm under `next`.
 
-The tag is created only after every check passes. If a job before `publish` fails, fix the problem on `main` and run the workflow again with the same version. If `publish` itself fails partway (for example on npm, after the tag exists), use **Re-run failed jobs** on that run instead.
+The tag is created only after every check passes. If a job fails before the tag exists, fix the problem on `main` and run the workflow again with the same version. If the tag exists but npm doesn't have the version (publishing to npm failed), run the workflow again with the same version too: it rebuilds from the tagged commit and finishes the release. Prefer a new run over **Re-run failed jobs**, which replays the workflow file of the original run.
 
-One-time setup: an `NPM_TOKEN` repository secret, an npm automation token that can publish to `@appsthatmatter`. If `main` is protected, allow GitHub Actions to push to it, so the version bump can be committed.
+One-time setup:
+
+- **npm:** on npmjs.com, open `@appsthatmatter/koonj` → **Settings → Trusted publishing**, choose **GitHub Actions**, and enter organization `atmenterprise`, repository `koonj-cli`, workflow filename `release.yml`, and no environment. Allow **npm publish**, not only staged publishing. A new trusted publisher must publish within 2 days or it expires. npm no longer lets tokens bypass two-factor authentication for publishing, so don't add an `NPM_TOKEN` secret.
+- **GitHub:** if `main` is protected, allow GitHub Actions to push to it, so the version bump can be committed.

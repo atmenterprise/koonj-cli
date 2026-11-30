@@ -9,12 +9,16 @@
 # 3. e2e       installs Koonj with the Linux binary on a real Docker host
 # 4. publish   creates the tag and the GitHub Release with the binaries + SHA256SUMS,
 #              install.sh / install.ps1, and publishes to npm (@appsthatmatter/koonj)
+#              with trusted publishing (OIDC): no npm token, provenance is automatic
 # 5. installers runs the published one-line installers on macOS, Linux and Windows
 #
-# The tag is created only once every check has passed. If a later job fails, fix it
-# and run the workflow again with the same version.
+# The tag is created only once every check has passed. If a job fails before the tag
+# exists, fix it and run the workflow again with the same version. If the tag exists
+# but npm does not have the version yet, running it again with the same version
+# finishes that release from the tagged commit.
 #
-# Needs: secrets.NPM_TOKEN (npm automation token with publish rights to @appsthatmatter),
+# Needs: on npmjs.com, a trusted publisher for @appsthatmatter/koonj (GitHub Actions,
+# atmenterprise / koonj-cli, workflow release.yml) that allows `npm publish`;
 # and github-actions[bot] allowed to push to main if main is protected.
 name: Release
 
@@ -52,6 +56,21 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      - name: Check whether the version is already released
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          ON_NPM=$(npm view "$(node -p "require('./package.json').name")@$VERSION" version 2>/dev/null || true)
+          if git ls-remote --exit-code --tags origin "refs/tags/$VERSION" >/dev/null; then
+            [ -z "$ON_NPM" ] || { echo "::error::$VERSION is already released on GitHub and npm. Choose a new version." && exit 1; }
+            # An earlier run tagged it but did not reach npm: finish that release from the tagged commit.
+            echo "::notice::Tag $VERSION exists but npm does not have it: finishing that release."
+            git fetch --depth=1 origin "refs/tags/$VERSION"
+            git checkout --detach FETCH_HEAD
+          elif [ -n "$ON_NPM" ]; then
+            echo "::error::$VERSION is already on npm. Choose a new version." && exit 1
+          fi
       - run: npm ci
       - id: version
         name: Check the version
@@ -66,9 +85,6 @@ jobs:
             if (semver.valid(v) !== v) { console.error(`"${v}" is not a version like 0.2.0 (no v prefix).`); process.exit(1); }
             if (semver.lt(v, current)) { console.error(`${v} is older than package.json (${current}).`); process.exit(1); }
           ' "$VERSION" "$CURRENT"
-          if git ls-remote --exit-code --tags origin "refs/tags/$VERSION" >/dev/null; then
-            echo "::error::$VERSION is already released (the tag exists). Choose a new version." && exit 1
-          fi
           if [ "$VERSION" != "$CURRENT" ]; then
             npm version "$VERSION" --no-git-tag-version
           fi
@@ -167,7 +183,7 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
-      id-token: write # npm provenance
+      id-token: write # npm trusted publishing (OIDC) and provenance
     steps:
       - uses: actions/checkout@v5
         with:
@@ -211,10 +227,17 @@ jobs:
             scripts/install.ps1
       - run: npm ci
       - run: npm run build
+      # Trusted publishing needs npm 11.5.1 or later.
+      - name: Check npm supports trusted publishing
+        run: |
+          set -euo pipefail
+          node -e 'process.exit(require("semver").gte(process.argv[1], "11.5.1") ? 0 : 1)' "$(npm --version)" \
+            || npm install -g npm@11
+          npm --version
+      # No NODE_AUTH_TOKEN: npm exchanges the GitHub OIDC token for a short-lived publish
+      # token, and adds provenance automatically.
       - name: Publish to npm
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
-        run: npm publish --provenance --access public ${{ needs.verify.outputs.prerelease == 'true' && '--tag next' || '' }}
+        run: npm publish --access public ${{ needs.verify.outputs.prerelease == 'true' && '--tag next' || '' }}
 
   # Installs from the published release exactly as the README tells users to.
   installers:
