@@ -132,6 +132,13 @@ export function diagnoseServiceLogs(service: string, logs: string, exitCode: num
   if (/Connection refused|UnknownHostException|Could not resolve host/i.test(logs)) {
     return `${service} could not reach another service. Run \`koonj status\` to see which one is down.`;
   }
+  // Keycloak names the key file it was given; koonj-ui explains certificate problems in its own log.
+  if (service === 'keycloak' && /\/etc\/koonj\/tls\/|https-certificate/i.test(logs)) {
+    return 'Keycloak could not use its HTTPS certificate or key. It runs as user 1000, group 0, and must be able to read both files. Run `koonj doctor` to check them.';
+  }
+  if (service === 'koonj-ui' && /36-koonj-tls\.sh/.test(logs)) {
+    return 'The console could not use its HTTPS settings. Run `koonj doctor` to check the certificate, and `koonj config get tls` to see the settings.';
+  }
   if (service === 'keycloak' && /hostname|KC_HOSTNAME/i.test(logs)) {
     return 'Keycloak rejected its public URL. Check `koonj config get publicUrls.keycloak` and `koonj config get host`.';
   }

@@ -12,7 +12,7 @@ import { writeState } from '../state/state.js';
 import { task, type Emit } from '../tasks.js';
 import { backup } from './backup.js';
 import { composeFor, loadInstallation, type Deps } from './context.js';
-import { commitDeployment, rollbackDeployment, stageDeployment, writeDeploymentEnv } from './deployment.js';
+import { assertSupportsTls, commitDeployment, rollbackDeployment, stageDeployment, writeDeploymentEnv } from './deployment.js';
 import { failures, runDoctor } from './doctor.js';
 import { findRelease, parseConfig, pullImages, startStack } from './install.js';
 
@@ -96,6 +96,7 @@ export async function upgrade(options: UpgradeOptions, deps: Deps, emit: Emit, t
   const merge = await task(emit, 'configure', 'Update the configuration', async () => {
     const oldTemplatePath = join(deps.paths.release(from), '.env.example');
     const base = (await exists(oldTemplatePath)) ? envToRecord(parseEnv(await readFile(oldTemplatePath, 'utf8'))) : {};
+    await assertSupportsTls(releaseDir, config);
     await stageDeployment(deps.paths, releaseDir);
     const theirs = parseEnv(await readFile(join(deps.paths.deploymentDir, '.env.example'), 'utf8'));
     const merged = mergeEnv(base, install.envDoc, theirs);

@@ -2,7 +2,7 @@ import { join } from 'node:path';
 import { render } from 'ink-testing-library';
 import { describe, expect, it, vi } from 'vitest';
 import { Overview } from '../src/app.js';
-import { answersToConfig, expandPath, installQuestions, smtpPassword } from '../src/commands/install-questions.js';
+import { answersToConfig, expandPath, installQuestions, presetTls, smtpPassword } from '../src/commands/install-questions.js';
 import { Wizard, nextQuestion, type Question } from '../src/ui/wizard.js';
 
 const tick = () => new Promise((resolve) => setTimeout(resolve, 30));
@@ -18,12 +18,13 @@ describe('Overview', () => {
 });
 
 describe('install questions', () => {
-  const defaults = { uiPort: 8080, dataDir: '/home/u/.koonj/data', platform: 'darwin' as const };
+  const defaults = { uiPort: 8080, dataDir: '/home/u/.koonj/data', certDir: '/home/u/.koonj/certs', platform: 'darwin' as const };
 
   it('only asks follow-up questions when they apply', () => {
     const questions = installQuestions(defaults);
-    expect(nextQuestion(questions, { host: 'localhost', uiPort: '80', dataDir: '/d', observability: false })?.id).toBe('smtp');
-    expect(nextQuestion(questions, { host: 'localhost', uiPort: '80', dataDir: '/d', observability: true })?.id).toBe('observabilityEmail');
+    expect(nextQuestion(questions, { host: 'localhost', uiPort: '80', https: false, dataDir: '/d', observability: false })?.id).toBe('smtp');
+    expect(nextQuestion(questions, { host: 'localhost', uiPort: '80', https: false, dataDir: '/d', observability: true })?.id).toBe('observabilityEmail');
+    expect(nextQuestion(questions, { host: 'localhost', uiPort: '80', https: true })?.id).toBe('certDir');
     expect(questions.some((question) => question.id === 'fuse')).toBe(false);
     expect(installQuestions({ ...defaults, platform: 'linux' }).some((question) => question.id === 'fuse')).toBe(true);
   });
@@ -38,6 +39,24 @@ describe('install questions', () => {
     expect(validate('host', 'koonj.lan')).toBeUndefined();
     expect(validate('uiPort', '8180')).toMatch(/already used/);
     expect(validate('uiPort', 'abc')).toMatch(/port number/);
+  });
+
+  it('turns HTTPS answers into a TLS config', () => {
+    const answers = { host: 'koonj.lan', uiPort: '80', https: true, certDir: '/srv/certs', httpsPort: '8443', httpToo: false, dataDir: '/d' };
+    expect(answersToConfig(answers)).toMatchObject({ ports: { ui: 80, uiHttps: 8443 }, tls: { mode: 'redirect', certDir: expandPath('/srv/certs') } });
+    expect(answersToConfig({ ...answers, httpToo: true })).toMatchObject({ tls: { mode: 'both' } });
+    expect(answersToConfig({ ...answers, https: false })).not.toHaveProperty('tls');
+    const port = installQuestions(defaults).find((question) => question.id === 'httpsPort');
+    expect(port && 'validate' in port ? port.validate?.('80', answers) : undefined).toMatch(/already used/);
+  });
+
+  it('combines the TLS flags with a config file', () => {
+    const certDir = expandPath('/srv/certs');
+    expect(presetTls(undefined, {})).toBeUndefined();
+    expect(presetTls(undefined, { certDir: '/srv/certs' })).toEqual({ mode: 'redirect', certDir });
+    expect(presetTls({ mode: 'both', certDir: '/old' }, { certDir: '/srv/certs' })).toEqual({ mode: 'both', certDir });
+    expect(presetTls({ mode: 'both', certDir: '/srv/certs' }, { mode: 'http' })).toEqual({ mode: 'http', certDir });
+    expect(() => presetTls(undefined, { mode: 'https' })).toThrow(/--tls must be http, both, redirect/);
   });
 
   it('builds the install config, keeping the SMTP password out of it', () => {

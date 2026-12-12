@@ -4,6 +4,9 @@ import type { KoonjConfig, Secrets } from './schema.js';
 export const COMPOSE_FILES = {
   base: 'docker-compose.yml',
   observability: 'docker-compose.otel.yml',
+  tls: 'docker-compose.tls.yml',
+  internalTls: 'docker-compose.tls-internal.yml',
+  caBundle: 'docker-compose.ca.yml',
 } as const;
 
 /** .env keys that hold secrets, mapped to their {@link Secrets} field. */
@@ -42,16 +45,48 @@ function origin(scheme: string, host: string, port: number): string {
   return port === defaultPort ? `${scheme}://${host}` : `${scheme}://${host}:${port}`;
 }
 
-/** The URL browsers use for the Koonj console. */
+/** Whether Koonj itself serves HTTPS (as opposed to a proxy in front of it). */
+export function servesHttps(config: KoonjConfig): boolean {
+  return config.tls.mode !== 'http';
+}
+
+/** Keycloak's own certificate and key, or null when it shares the console's. */
+export function keycloakCertificate({ tls }: KoonjConfig): { cert: string; key: string } | null {
+  return tls.keycloakCertFile && tls.keycloakKeyFile ? { cert: tls.keycloakCertFile, key: tls.keycloakKeyFile } : null;
+}
+
+/** The URL browsers use for the Koonj console. With HTTPS on, always the HTTPS one. */
 export function uiUrl(config: KoonjConfig): string {
+  if (servesHttps(config)) return config.publicUrls.ui ?? origin('https', config.host, config.ports.uiHttps);
   return config.publicUrls.ui ?? origin(config.scheme, config.host, config.ports.ui);
 }
 
 /**
- * The URL browsers and koonj-server both use for Keycloak. Keycloak itself
- * serves plain HTTP, so without an override this is always http://.
+ * The console over plain HTTP, when it is served next to HTTPS. Browsers only
+ * allow sign-in over HTTP on localhost, so that is the one address worth giving Keycloak.
+ */
+function localHttpUrl(config: KoonjConfig): string | null {
+  return config.tls.mode === 'both' ? origin('http', 'localhost', config.ports.ui) : null;
+}
+
+/** Every console URL people can sign in from; Keycloak must accept redirects to each. */
+export function signInUrls(config: KoonjConfig): string[] {
+  const local = localHttpUrl(config);
+  return local ? [uiUrl(config), local] : [uiUrl(config)];
+}
+
+function corsOrigins(config: KoonjConfig): string[] {
+  const origins = signInUrls(config);
+  if (config.tls.mode === 'both') origins.splice(1, 0, origin('http', config.host, config.ports.ui));
+  return [...new Set(origins)];
+}
+
+/**
+ * The URL browsers and koonj-server both use for Keycloak, and so the issuer
+ * in every token. Without HTTPS or an override this is always http://.
  */
 export function keycloakUrl(config: KoonjConfig): string {
+  if (servesHttps(config)) return config.publicUrls.keycloak ?? origin('https', config.host, config.ports.keycloakHttps);
   return config.publicUrls.keycloak ?? origin('http', config.host, config.ports.keycloak);
 }
 
@@ -85,19 +120,40 @@ export function deriveEnv(config: KoonjConfig, secrets: Secrets): Record<string,
     KEYCLOAK_ADMIN_PASSWORD: secrets.keycloakAdminPassword,
     KEYCLOAK_DB_PASSWORD: secrets.keycloakDbPassword,
     KOONJ_KEYCLOAK_PORT: String(config.ports.keycloak),
-    KOONJ_KEYCLOAK_BIND: bindFor(keycloak),
+    // Browsers use the HTTPS port when there is one; plain HTTP then stays on this machine, for the CLI.
+    KOONJ_KEYCLOAK_BIND: servesHttps(config) ? '127.0.0.1' : bindFor(keycloak),
     KOONJ_KEYCLOAK_EXTERNAL_URL: keycloak,
 
     KOONJ_UI_PORT: String(config.ports.ui),
     KOONJ_UI_BIND: bindFor(ui),
     // Also substituted into the koonj-ui client's redirect URIs on Keycloak's first realm import.
     KOONJ_PUBLIC_UI_URL: ui,
-    KOONJ_CORS_ALLOWED_ORIGINS: ui,
+    KOONJ_PUBLIC_UI_HTTP_URL: localHttpUrl(config) ?? '',
+    KOONJ_CORS_ALLOWED_ORIGINS: corsOrigins(config).join(','),
+
+    // Always written, so turning HTTPS off again leaves nothing behind that the console would act on.
+    KOONJ_TLS_MODE: config.tls.mode,
+    KOONJ_TLS_HSTS_MAX_AGE: String(config.tls.hstsMaxAge),
 
     KOONJ_RABBITMQ_PASSWORD: secrets.rabbitmqPassword,
 
     KOONJ_DATA_MOUNT: dockerHostPath(config.dataDir),
   };
+
+  if (servesHttps(config)) {
+    Object.assign(env, {
+      KOONJ_UI_HTTPS_PORT: String(config.ports.uiHttps),
+      KOONJ_TLS_CERT_DIR: dockerHostPath(config.tls.certDir ?? ''),
+      KOONJ_TLS_CERT_FILE: config.tls.certFile,
+      KOONJ_TLS_KEY_FILE: config.tls.keyFile,
+      KOONJ_KEYCLOAK_HTTPS_PORT: String(config.ports.keycloakHttps),
+      KOONJ_KEYCLOAK_HTTPS_BIND: bindFor(keycloak),
+      KOONJ_KEYCLOAK_TLS_CERT_FILE: keycloakCertificate(config)?.cert ?? '',
+      KOONJ_KEYCLOAK_TLS_KEY_FILE: keycloakCertificate(config)?.key ?? '',
+    });
+  }
+  if (config.tls.caBundle) env.KOONJ_CA_BUNDLE_FILE = dockerHostPath(config.tls.caBundle);
+  if (config.tls.internalDir) env.KOONJ_INTERNAL_TLS_DIR = dockerHostPath(config.tls.internalDir);
 
   if (config.observability.enabled) {
     const email = config.observability.rootEmail ?? '';
@@ -153,6 +209,9 @@ export interface ComposeLayout {
 export function composeLayout(config: KoonjConfig): ComposeLayout {
   const files: string[] = [COMPOSE_FILES.base];
   if (config.observability.enabled) files.push(COMPOSE_FILES.observability);
+  if (servesHttps(config)) files.push(COMPOSE_FILES.tls);
+  if (config.tls.internalDir) files.push(COMPOSE_FILES.internalTls);
+  if (config.tls.caBundle) files.push(COMPOSE_FILES.caBundle);
   const profiles: string[] = [];
   if (config.fuse.smb) profiles.push('smb');
   else if (config.fuse.enabled) profiles.push('fuse');

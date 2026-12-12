@@ -25,7 +25,7 @@ koonj install
 
 The CLI downloads a verified Koonj release and asks a few questions. It generates every password, starts the whole stack with Docker Compose and waits until each service is healthy. You don't need to edit any compose files or `.env` by hand.
 
-Koonj installs on a laptop or a single server. It serves plain HTTP; TLS and public hostnames are out of scope for now.
+Koonj installs on a laptop or a single server. It uses plain HTTP by default, and can [serve HTTPS](#https) with a certificate you provide.
 
 ## Contents
 
@@ -34,6 +34,7 @@ Koonj installs on a laptop or a single server. It serves plain HTTP; TLS and pub
 - [Quick start](#quick-start)
 - [Commands](#commands)
 - [Configuration](#configuration)
+- [HTTPS](#https)
 - [Upgrades and backups](#upgrades-and-backups)
 - [Automation and CI](#automation-and-ci)
 - [Secrets](#secrets)
@@ -47,7 +48,7 @@ Koonj installs on a laptop or a single server. It serves plain HTTP; TLS and pub
 - **Docker.** Docker Desktop on macOS and Windows; Docker Engine or Docker Desktop on Linux. Docker 24+ and Compose 2.17+.
 - **Memory.** At least 4 GB for Docker; 6 GB or more is recommended.
 - **Disk.** About 5 GB free for the images and databases.
-- **Free ports.** Defaults are 80 (console), 8180 (Keycloak) and 5432 (PostgreSQL, bound to this machine only). Add 5080 if you enable OpenObserve.
+- **Free ports.** Defaults are 80 (console), 8180 (Keycloak) and 5432 (PostgreSQL, bound to this machine only). Add 5080 if you enable OpenObserve, and 443 and 8543 for HTTPS.
 
 `koonj doctor` checks all of these before you install.
 
@@ -106,7 +107,7 @@ The realm comes with three accounts: `admin@`, `operator@` and `viewer@appsthatm
 | Command | What it does |
 | --- | --- |
 | `doctor [--json]` | Checks Docker and Compose versions, Docker memory, disk space, free ports and the data folder. Also checks Linux-containers mode on Windows and FUSE support on Linux. Exits 1 if any check fails |
-| `install` | Interactive wizard, or `--yes` / `--config file.json` with `--host`, `--ui-port`, `--data-dir`, `--openobserve <email>`, `--release <version>` |
+| `install` | Interactive wizard, or `--yes` / `--config file.json` with `--host`, `--ui-port`, `--data-dir`, `--tls <mode>`, `--tls-cert-dir`, `--https-port`, `--openobserve <email>`, `--release <version>` |
 | `start` · `stop` · `restart` | Start (waiting until healthy), stop, or restart the stack |
 | `status [--json]` | Health of every service plus the URLs. Exits 3 when not fully running |
 | `logs [service…] [-f] [--tail n]` | Service logs |
@@ -159,6 +160,78 @@ Some values can't be changed with `config set`:
 - **Database, Keycloak and RabbitMQ passwords.** Those services keep their passwords inside their data volumes, so changing `.env` alone would lock Koonj out.
 - **Values the CLI works out itself**, such as `KOONJ_PUBLIC_UI_URL`. It points you to the setting they come from instead.
 
+## HTTPS
+
+Koonj can serve the console, API and Keycloak over HTTPS. You provide the certificate; the CLI checks it, configures Koonj and keeps the URLs, CORS origins and Keycloak redirects in step. It does not issue or renew certificates. This needs a Koonj release with HTTPS support, and the CLI tells you if yours is too old.
+
+| `tls.mode` | HTTP port | HTTPS port |
+| --- | --- | --- |
+| `http` (default) | Serves Koonj | Closed |
+| `both` | Serves Koonj | Serves Koonj |
+| `redirect` | Redirects to HTTPS | Serves Koonj |
+
+### Turn it on
+
+1. Put the certificate and key in a folder of their own, such as `~/.koonj/certs`. Don't use `~/.koonj/deployment`, because upgrades replace it.
+   - `tls.crt`: your PEM certificate, followed by any intermediates. It must cover the hostname people use.
+   - `tls.key`: its PEM private key, without a passphrase.
+2. On Linux, let Keycloak read the key. It runs as user 1000, group 0:
+
+   ```sh
+   sudo chgrp 0 ~/.koonj/certs/tls.key && sudo chmod 640 ~/.koonj/certs/tls.key
+   ```
+3. Install with HTTPS, or turn it on in an existing install:
+
+   ```sh
+   koonj install --yes --host koonj.example.com --tls-cert-dir ~/.koonj/certs
+
+   koonj config set tls.certDir ~/.koonj/certs
+   koonj config set tls.mode redirect
+   ```
+
+The console is then at `https://koonj.example.com` and Keycloak at `https://koonj.example.com:8543`. Keycloak's plain HTTP port stays open on this machine only. Run `koonj config set tls.mode http` to go back.
+
+Turning HTTPS on or off changes Keycloak's address, so everyone signs in again and API clients need new tokens. If you use Google or GitHub sign-in, update the callback URLs registered there.
+
+In `both` mode, people can sign in over HTTP only from `http://localhost`, because browsers block it elsewhere. API clients can use HTTP from anywhere, but their credentials are then sent unencrypted.
+
+### Settings
+
+| Setting | Purpose |
+| --- | --- |
+| `ports.uiHttps`, `ports.keycloakHttps` | HTTPS ports (default 443 and 8543) |
+| `tls.certFile`, `tls.keyFile` | File names in `tls.certDir` (default `tls.crt` and `tls.key`) |
+| `tls.keycloakCertFile`, `tls.keycloakKeyFile` | A separate certificate for Keycloak, in the same folder. Used once both are set |
+| `publicUrls.keycloak` | Keycloak's URL when it has its own hostname, such as `https://auth.example.com:8543` |
+| `tls.hstsMaxAge` | Seconds for which browsers refuse HTTP, in `redirect` mode only. Set it last and start small, because browsers remember it |
+| `tls.caBundle` | PEM file of private CAs to trust when Koonj connects to storage, mail servers, webhooks and identity providers |
+| `tls.internalDir` | Folder with `ca.crt`, `tls.crt` and `tls.key`, to encrypt connections to the bundled PostgreSQL and RabbitMQ. The certificate must cover the names `postgres` and `rabbitmq` |
+
+The same settings work in a `--config` file:
+
+```json
+{
+  "host": "koonj.example.com",
+  "tls": { "mode": "redirect", "certDir": "/srv/koonj/certs", "caBundle": "/srv/koonj/private-ca.crt" }
+}
+```
+
+### Renew a certificate
+
+Replace the files, then run `koonj restart`. `koonj doctor` warns 30 days before a certificate expires. Backups don't include certificates or keys.
+
+### Behind your own HTTPS proxy
+
+Leave `tls.mode` at `http`. Set `publicUrls.ui` and `publicUrls.keycloak` to the proxy's URLs, and `KOONJ_TRUSTED_PROXIES` to its IP address or CIDR range so that Koonj accepts its forwarded headers. Using `redirect` behind such a proxy causes a redirect loop.
+
+### Test certificates
+
+For local testing, an installed release includes a script that creates a throwaway CA and certificate (it needs OpenSSL). Trust the `ca.crt` it writes to avoid browser warnings:
+
+```sh
+~/.koonj/deployment/generate-dev-certs.sh -d ~/.koonj/certs koonj.lan
+```
+
 ## Upgrades and backups
 
 ```sh
@@ -207,6 +280,7 @@ The CLI recognises common Docker failures and says what to do instead of showing
 | A port is already in use | The setting to change, for example `koonj config set ports.keycloak 8181` |
 | Docker Hub pull rate limit | Sign in with `docker login`, or wait |
 | An image or release isn't published | Check the version, or choose another with `--release` |
+| A certificate is missing, expired, or doesn't match its key | Which file is wrong. `koonj doctor` repeats the check |
 | No network, a full disk, or a data folder Docker Desktop can't access | The setting or command that fixes it |
 
 When a service fails its health check, the CLI shows the error lines from its log. It also explains the common causes: passwords that don't match an existing database volume, running out of memory, or a service it depends on being down. For the full log, run `koonj logs -f <service>`.
@@ -231,6 +305,7 @@ To print stack traces for unexpected errors, set `KOONJ_DEBUG=1`.
 On Linux, the installer can also run the FUSE and SMB gateway containers. On any platform, `koonj mount` mounts the catalog on this computer through Koonj's host FUSE agent:
 - **Mount point:** drive `K:` on Windows; `~/Koonj` on macOS and Linux.
 - **Needs:** Java 21+, plus WinFsp on Windows or macFUSE on macOS.
+- **HTTPS:** in `redirect` mode the agent connects over HTTPS, so this computer's Java must trust the certificate. For a private CA, import it into Java's trust store with `keytool`.
 - **Setup:** the CLI copies the agent from the `koonj-fuse` image that matches your install and signs it in. Leave the command running; press Ctrl-C to unmount.
 
 ## How it works

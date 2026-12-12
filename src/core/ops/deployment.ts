@@ -1,8 +1,9 @@
 import { cp, mkdir, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
-import { deriveEnv } from '../config/derive.js';
+import { COMPOSE_FILES, composeLayout, deriveEnv } from '../config/derive.js';
 import { applyEnv, serializeEnv, type EnvDocument } from '../config/envfile.js';
 import type { KoonjConfig, Secrets } from '../config/schema.js';
+import { KoonjError } from '../errors.js';
 import { writeFileAtomic } from '../fs.js';
 import { exists } from '../system/system.js';
 import type { KoonjPaths } from '../state/paths.js';
@@ -59,6 +60,20 @@ export async function writeDeploymentEnv(
 
 export async function writeEnvDocument(paths: KoonjPaths, doc: EnvDocument): Promise<void> {
   await writeFileAtomic(paths.envFile, serializeEnv(doc), 0o600);
+}
+
+/** Releases before HTTPS support have no TLS overlays; say so instead of letting Compose report a missing file. */
+export async function assertSupportsTls(directory: string, config: KoonjConfig): Promise<void> {
+  const needed = composeLayout(config).files;
+  for (const [file, setting] of [
+    [COMPOSE_FILES.tls, 'tls.mode'],
+    [COMPOSE_FILES.internalTls, 'tls.internalDir'],
+    [COMPOSE_FILES.caBundle, 'tls.caBundle'],
+  ] as const) {
+    if (needed.includes(file) && !(await exists(join(directory, file)))) {
+      throw new KoonjError(`Koonj ${config.version} does not support ${setting}.`, 'Use a newer Koonj release: `koonj upgrade`, or `koonj install --release <version>`.');
+    }
+  }
 }
 
 export async function ensureDataDir(config: KoonjConfig): Promise<void> {

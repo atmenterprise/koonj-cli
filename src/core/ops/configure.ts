@@ -1,5 +1,5 @@
 import { applyEnv } from '../config/envfile.js';
-import { deriveEnv, isSecretKey, uiUrl } from '../config/derive.js';
+import { deriveEnv, isSecretKey, signInUrls, uiUrl } from '../config/derive.js';
 import type { KoonjConfig } from '../config/schema.js';
 import { completeSecrets } from '../config/secrets.js';
 import { KoonjError } from '../errors.js';
@@ -9,22 +9,34 @@ export { MASK };
 import { writeState } from '../state/state.js';
 import { task, type Emit } from '../tasks.js';
 import { composeFor, isRunning, keycloakAdminFor, loadInstallation, type Deps } from './context.js';
-import { ensureDataDir, writeEnvDocument } from './deployment.js';
+import { assertSupportsTls, ensureDataDir, writeEnvDocument } from './deployment.js';
 import { failures, runDoctor } from './doctor.js';
 import { parseConfig, startStack } from './install.js';
+import { tlsChecks } from './tls.js';
 
 type Kind = 'string' | 'number' | 'boolean';
 
 /** Settings `koonj config set` understands, by dotted path into {@link KoonjConfig}. */
 export const CONFIG_KEYS: Record<string, { kind: Kind; description: string; secret?: boolean }> = {
   host: { kind: 'string', description: 'Hostname or IP address browsers use' },
-  scheme: { kind: 'string', description: 'http or https' },
+  scheme: { kind: 'string', description: 'Console URL scheme behind a TLS proxy: http or https' },
   'ports.ui': { kind: 'number', description: 'Console port' },
   'ports.keycloak': { kind: 'number', description: 'Keycloak port' },
   'ports.postgres': { kind: 'number', description: 'PostgreSQL port (bound to 127.0.0.1)' },
   'ports.openobserve': { kind: 'number', description: 'OpenObserve port' },
+  'ports.uiHttps': { kind: 'number', description: 'Console HTTPS port' },
+  'ports.keycloakHttps': { kind: 'number', description: 'Keycloak HTTPS port' },
   'publicUrls.ui': { kind: 'string', description: 'Console URL behind a reverse proxy' },
   'publicUrls.keycloak': { kind: 'string', description: 'Keycloak URL behind a reverse proxy' },
+  'tls.mode': { kind: 'string', description: 'http, both (HTTP and HTTPS) or redirect (HTTPS only)' },
+  'tls.certDir': { kind: 'string', description: 'Folder with the HTTPS certificate and key' },
+  'tls.certFile': { kind: 'string', description: 'Certificate file in tls.certDir' },
+  'tls.keyFile': { kind: 'string', description: 'Private key file in tls.certDir' },
+  'tls.keycloakCertFile': { kind: 'string', description: 'Separate certificate for Keycloak, in tls.certDir' },
+  'tls.keycloakKeyFile': { kind: 'string', description: 'Separate private key for Keycloak, in tls.certDir' },
+  'tls.hstsMaxAge': { kind: 'number', description: 'HSTS lifetime in seconds (redirect mode only)' },
+  'tls.caBundle': { kind: 'string', description: 'PEM file of private CAs to trust' },
+  'tls.internalDir': { kind: 'string', description: 'Folder with certificates for PostgreSQL and RabbitMQ' },
   dataDir: { kind: 'string', description: 'Host directory mounted into koonj-server' },
   'observability.enabled': { kind: 'boolean', description: 'Run OpenObserve for logs, metrics and traces' },
   'observability.rootEmail': { kind: 'string', description: 'OpenObserve admin email' },
@@ -46,6 +58,7 @@ export function managedEnvKeys(config: KoonjConfig): Set<string> {
     observability: { enabled: true, rootEmail: config.observability.rootEmail ?? 'x@example.com' },
     smtp: config.smtp ?? { host: 'x', port: 587, tls: 'STARTTLS' },
     fuse: { ...config.fuse, enabled: true, smb: true },
+    tls: { ...config.tls, mode: 'redirect', certDir: '/x', caBundle: '/x', internalDir: '/x' },
   };
   const secrets = completeSecrets(maximal);
   return new Set([...Object.keys(deriveEnv(maximal, secrets)), 'KOONJ_AGENT_CLIENT_SECRET']);
@@ -162,6 +175,13 @@ export async function setConfig(deps: Deps, key: string, raw: string): Promise<S
     throw new KoonjError('The FUSE and SMB gateways need a Linux Docker host.', 'To use the catalog as a drive or folder on this computer, run `koonj mount`.');
   }
 
+  if (key.startsWith('tls.')) {
+    await assertSupportsTls(deps.paths.deploymentDir, next);
+    // Before anything is saved: a certificate Koonj cannot use would take a working install down.
+    const failed = failures(await tlsChecks(next, deps));
+    if (failed.length > 0) throw new KoonjError(failed.map((check) => check.message).join('\n'), failed[0]?.hint);
+  }
+
   const secrets = completeSecrets(next, install.secrets);
   await writeEnvDocument(deps.paths, applyEnv(install.envDoc, deriveEnv(next, secrets)));
   try {
@@ -185,15 +205,21 @@ export async function applyConfig(deps: Deps, emit: Emit): Promise<void> {
     emit({ type: 'skip', id: 'apply', detail: 'Koonj is not running; changes apply on the next `koonj start`.' });
     return;
   }
-  await task(emit, 'preflight', 'Check the new settings', async () => {
-    const failed = failures(await runDoctor(deps, { config: install.config, stackRunning: true }));
+  const warnings = await task(emit, 'preflight', 'Check the new settings', async () => {
+    const checks = await runDoctor(deps, { config: install.config, stackRunning: true });
+    const failed = failures(checks);
     if (failed.length > 0) throw new KoonjError(failed.map((check) => check.message).join('\n'));
     await ensureDataDir(install.config);
     await install.compose.validate();
+    return checks.filter((check) => check.status === 'warn' && check.id.startsWith('tls-'));
   });
+  for (const { id, message, hint } of warnings) {
+    emit({ type: 'start', id, label: 'Check the certificates' });
+    emit({ type: 'warn', id, detail: hint ? `${message} ${hint}` : message });
+  }
   await task(emit, 'apply', 'Apply the changes', (progress) => startStack(install.compose, progress));
   await task(emit, 'keycloak', 'Update the console sign-in URL', async () => {
-    const changed = await keycloakAdminFor(install.config, install.env, deps).setConsoleUrl(uiUrl(install.config));
+    const changed = await keycloakAdminFor(install.config, install.env, deps).setConsoleUrls(signInUrls(install.config));
     return changed;
   }, (changed) => (changed ? 'updated' : 'unchanged'));
 }

@@ -1,4 +1,5 @@
 import { Box, Text } from 'ink';
+import { join } from 'node:path';
 import { useEffect, useState } from 'react';
 import { KoonjError } from '../core/errors.js';
 import type { Deps } from '../core/ops/context.js';
@@ -73,6 +74,8 @@ function Review({ config, password, onAnswer }: { config: InstallConfigInput; pa
   const entries: [string, string][] = [
     ['Host', config.host ?? 'localhost'],
     ['Console port', String(config.ports?.ui ?? 80)],
+    ['HTTPS', config.tls ? `port ${config.ports?.uiHttps ?? 443}, ${config.tls.mode === 'both' ? 'alongside HTTP' : 'HTTP redirects to it'}` : 'no'],
+    ...(config.tls?.certDir ? [['Certificate folder', config.tls.certDir] as [string, string]] : []),
     ['Data folder', config.dataDir],
     ['OpenObserve', config.observability?.enabled ? `yes (${config.observability.rootEmail})` : 'no'],
     ['Email (SMTP)', config.smtp ? `${config.smtp.host}:${config.smtp.port ?? 587}` : 'not now'],
@@ -143,7 +146,7 @@ export function InstallCommand(props: InstallProps) {
         return;
       }
       const uiPort = await suggestPort(80, [8080, 8000, 8888, 18080]);
-      setPhase({ name: 'questions', defaults: { uiPort, dataDir: deps.paths.defaultDataDir, platform: deps.platform } });
+      setPhase({ name: 'questions', defaults: { uiPort, dataDir: deps.paths.defaultDataDir, certDir: join(deps.paths.home, 'certs'), platform: deps.platform } });
     })();
   }, [phase.name, deps]);
 

@@ -204,6 +204,8 @@ describe('config', () => {
       { key: 'ports.keycloak', value: '8180', secret: false },
       { key: 'ports.postgres', value: '5432', secret: false },
       { key: 'ports.openobserve', value: '5080', secret: false },
+      { key: 'ports.uiHttps', value: '443', secret: false },
+      { key: 'ports.keycloakHttps', value: '8543', secret: false },
     ]);
   });
 
