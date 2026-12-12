@@ -1,7 +1,7 @@
 import { mkdir, readdir, rename } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { keycloakUrl } from '../config/derive.js';
+import { uiUrl } from '../config/derive.js';
 import { KoonjError } from '../errors.js';
 import { registerSecret } from '../redact.js';
 import { exists } from '../system/system.js';
@@ -154,8 +154,10 @@ export async function prepareMount(deps: Deps, emit: Emit, options: { mountPoint
       KOONJ_FUSE_MOUNT_POINT: mountPoint,
       KOONJ_FUSE_RECALL_ON_READ: 'true',
       // koonj-server has no published port; the console's proxy forwards /api/ to it.
-      KOONJ_SERVER_URL: `http://127.0.0.1:${install.config.ports.ui}`,
-      KOONJ_AGENT_TOKEN_URI: `${keycloakUrl(install.config)}/realms/koonj/protocol/openid-connect/token`,
+      // With HTTP redirected to HTTPS, use the public URL, which the certificate matches.
+      KOONJ_SERVER_URL: install.config.tls.mode === 'redirect' ? uiUrl(install.config) : `http://127.0.0.1:${install.config.ports.ui}`,
+      // Keycloak's HTTP port always answers on this machine, and tokens carry the public issuer either way.
+      KOONJ_AGENT_TOKEN_URI: `http://127.0.0.1:${install.config.ports.keycloak}/realms/koonj/protocol/openid-connect/token`,
       KOONJ_AGENT_CLIENT_ID: install.env.KOONJ_AGENT_CLIENT_ID || 'koonj-agent',
       KOONJ_AGENT_CLIENT_SECRET: secret,
       ...(install.env.KOONJ_AGENT_PROJECT_ID ? { KOONJ_AGENT_PROJECT_ID: install.env.KOONJ_AGENT_PROJECT_ID } : {}),

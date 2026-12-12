@@ -61,14 +61,22 @@ describe('KeycloakAdmin', () => {
   it('updates the console redirect URIs once, keeping other attributes', async () => {
     const fake = fakeKeycloak();
     const client = admin(fake);
-    expect(await client.setConsoleUrl('http://koonj.lan:8080')).toBe(true);
+    expect(await client.setConsoleUrls(['http://koonj.lan:8080'])).toBe(true);
     const put = fake.calls.find((call) => call.method === 'PUT');
     expect(put?.body).toMatchObject({
       redirectUris: ['http://koonj.lan:8080/*'],
       attributes: { 'post.logout.redirect.uris': 'http://koonj.lan:8080/*', other: 'keep' },
     });
-    expect(await client.setConsoleUrl('http://koonj.lan:8080')).toBe(false);
+    expect(await client.setConsoleUrls(['http://koonj.lan:8080'])).toBe(false);
     expect(fake.calls.filter((call) => call.url.endsWith('/realms/master/protocol/openid-connect/token'))).toHaveLength(1);
+
+    expect(await client.setConsoleUrls(['https://koonj.lan', 'http://localhost'])).toBe(true);
+    expect(fake.calls.at(-1)?.body).toMatchObject({
+      redirectUris: ['https://koonj.lan/*', 'http://localhost/*'],
+      attributes: { 'post.logout.redirect.uris': 'https://koonj.lan/*##http://localhost/*' },
+    });
+    // Keycloak returns them in any order.
+    expect(await client.setConsoleUrls(['http://localhost', 'https://koonj.lan'])).toBe(false);
   });
 
   it('checks a password against the koonj realm', async () => {

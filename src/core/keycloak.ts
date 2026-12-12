@@ -10,7 +10,8 @@ export interface RealmPlaceholder {
 }
 
 // Keycloak's import substitution: ${NAME} or ${NAME:default}, resolved from the container's environment.
-const PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_.]*)(?::([^}]*))?\}/g;
+// A default can itself hold a placeholder: ${NAME:${OTHER:default}}.
+const PLACEHOLDER = /\$\{([A-Za-z_][A-Za-z0-9_.]*)(?::((?:\$\{[^{}]*\}|[^{}])*))?\}/g;
 
 export function realmPlaceholders(text: string): RealmPlaceholder[] {
   const seen = new Map<string, RealmPlaceholder>();
@@ -25,7 +26,7 @@ export function renderRealm(text: string, env: Record<string, string | undefined
   return text.replace(PLACEHOLDER, (whole, name: string, fallback: string | undefined) => {
     const value = env[name];
     if (value !== undefined && value !== '') return value;
-    return fallback ?? whole;
+    return fallback === undefined ? whole : renderRealm(fallback, env);
   });
 }
 
@@ -34,9 +35,7 @@ export function renderRealm(text: string, env: Record<string, string | undefined
  * default. Keycloak would then keep the literal `${…}`, e.g. as a redirect URI.
  */
 export function unresolvedRealmPlaceholders(text: string, env: Record<string, string | undefined>): string[] {
-  return realmPlaceholders(text)
-    .filter((placeholder) => placeholder.defaultValue === undefined && !env[placeholder.name])
-    .map((placeholder) => placeholder.name);
+  return realmPlaceholders(renderRealm(text, env)).map((placeholder) => placeholder.name);
 }
 
 export interface SeededUser {
@@ -156,18 +155,20 @@ export class KeycloakAdmin {
     return secret.value;
   }
 
-  /** Points the console client's login and logout redirects at `uiUrl`. Returns false if nothing changed. */
-  async setConsoleUrl(uiUrl: string): Promise<boolean> {
+  /** Limits the console client's login and logout redirects to `urls`. Returns false if nothing changed. */
+  async setConsoleUrls(urls: readonly string[]): Promise<boolean> {
     const client = await this.client('koonj-ui');
-    const pattern = `${uiUrl}/*`;
+    const patterns = urls.map((url) => `${url}/*`);
+    const same = (current: readonly string[]) => current.length === patterns.length && patterns.every((pattern) => current.includes(pattern));
     const attributes = client.attributes ?? {};
-    if (client.redirectUris?.length === 1 && client.redirectUris[0] === pattern && attributes['post.logout.redirect.uris'] === pattern) {
+    // Keycloak joins post-logout URIs with ##.
+    if (same(client.redirectUris ?? []) && same((attributes['post.logout.redirect.uris'] ?? '').split('##'))) {
       return false;
     }
     await this.api('PUT', `/clients/${client.id}`, 'update the console redirect URIs', {
       ...client,
-      redirectUris: [pattern],
-      attributes: { ...attributes, 'post.logout.redirect.uris': pattern },
+      redirectUris: patterns,
+      attributes: { ...attributes, 'post.logout.redirect.uris': patterns.join('##') },
     });
     return true;
   }

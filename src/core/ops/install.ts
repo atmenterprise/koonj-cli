@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { z } from 'zod';
 import { ensureBundle, locateRelease, releaseCandidates, type ReleaseLocation } from '../bundle/fetch.js';
 import { assertSupportedBundle } from '../compat.js';
-import { keycloakUrl, secretsFromEnv, uiUrl } from '../config/derive.js';
+import { keycloakUrl, secretsFromEnv, signInUrls, uiUrl } from '../config/derive.js';
 import { applyEnv, envToRecord, parseEnv } from '../config/envfile.js';
 import { KoonjConfigSchema, type KoonjConfig, type KoonjConfigInput } from '../config/schema.js';
 import { completeSecrets, generateSecret } from '../config/secrets.js';
@@ -16,7 +16,7 @@ import { writeFileAtomic } from '../fs.js';
 import { readState, writeState } from '../state/state.js';
 import { counter, task, type Emit } from '../tasks.js';
 import { composeFor, keycloakAdminFor, projectName, readEnvDocument, type Deps } from './context.js';
-import { commitDeployment, ensureDataDir, stageDeployment, writeDeploymentEnv, writeEnvDocument } from './deployment.js';
+import { assertSupportsTls, commitDeployment, ensureDataDir, stageDeployment, writeDeploymentEnv, writeEnvDocument } from './deployment.js';
 import { failures, runDoctor } from './doctor.js';
 
 /** How long `up --wait` may take. Keycloak's first start (realm import) is the slow part. */
@@ -238,6 +238,7 @@ export async function install(options: InstallOptions, deps: Deps, emit: Emit): 
   );
 
   const compose = await task(emit, 'configure', 'Write the configuration', async () => {
+    await assertSupportsTls(releaseDir, config);
     await stageDeployment(paths, releaseDir);
     await commitDeployment(paths);
     const template = parseEnv(await readFile(join(paths.deploymentDir, '.env.example'), 'utf8'));
@@ -269,7 +270,7 @@ export async function install(options: InstallOptions, deps: Deps, emit: Emit): 
     'users',
     'Secure the sign-in accounts',
     async () => {
-      await admin.setConsoleUrl(uiUrl(config));
+      await admin.setConsoleUrls(signInUrls(config));
       const realm: unknown = JSON.parse(await readFile(join(paths.deploymentDir, 'keycloak', 'koonj-realm.json'), 'utf8'));
       const rotated: UserCredential[] = [];
       // Only accounts still on their published default password; never touch one a person has changed.

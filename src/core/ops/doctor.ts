@@ -1,11 +1,13 @@
 import { constants } from 'node:fs';
 import { stat } from 'node:fs/promises';
 import { isAbsolute, join, relative } from 'node:path';
+import { servesHttps } from '../config/derive.js';
 import type { KoonjConfig } from '../config/schema.js';
 import { checkDocker, detectDocker, type DockerRequirements } from '../docker/detect.js';
 import { dockerResources, exists, formatBytes, freeDiskBytes, GiB, probePort } from '../system/system.js';
 import { readState } from '../state/state.js';
 import { composeFor, isRunning, type Deps } from './context.js';
+import { tlsChecks } from './tls.js';
 
 export type CheckStatus = 'pass' | 'warn' | 'fail';
 
@@ -49,6 +51,7 @@ async function portChecks(config: KoonjConfig): Promise<Check[]> {
     ['Keycloak', config.ports.keycloak],
     ['PostgreSQL', config.ports.postgres],
   ];
+  if (servesHttps(config)) ports.push(['console HTTPS', config.ports.uiHttps], ['Keycloak HTTPS', config.ports.keycloakHttps]);
   if (config.observability.enabled) ports.push(['OpenObserve', config.ports.openobserve]);
   const states = await Promise.all(ports.map(([, port]) => probePort(port)));
   return ports.map(([name, port], index): Check => {
@@ -172,6 +175,7 @@ export async function runDoctor(deps: Deps, options: DoctorOptions = {}): Promis
   if (options.config) {
     if (!options.stackRunning) checks.push(...(await portChecks(options.config)));
     checks.push(...(await dataDirCheck(options.config, deps.platform)));
+    checks.push(...(await tlsChecks(options.config, deps)));
     if (options.config.fuse.enabled) checks.push(...(await fuseChecks(options.config, deps.platform, deps.paths.deploymentDir)));
   }
   return checks;

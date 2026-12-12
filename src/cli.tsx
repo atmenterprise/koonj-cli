@@ -7,7 +7,7 @@ import { Overview } from './app.js';
 import { CLI_VERSION, SUPPORTED_BUNDLES } from './build-info.js';
 import { COMMANDS, findCommand } from './commands.js';
 import { DoctorCommand } from './commands/doctor.js';
-import { expandPath } from './commands/install-questions.js';
+import { expandPath, presetTls } from './commands/install-questions.js';
 import { InstallCommand } from './commands/install.js';
 import {
   BackupCommand,
@@ -50,6 +50,9 @@ ${COMMANDS.map((command) => `    ${command.usage.padEnd(width)}${command.summary
     --config <file>        Read install settings from a JSON file
     --host <name>          Hostname or IP browsers use (default localhost)
     --ui-port <port>       Console port (default 80, or a free alternative)
+    --tls <mode>           Serve HTTPS: redirect (HTTPS only) or both (HTTP and HTTPS); default http
+    --tls-cert-dir <path>  Folder with the certificate (tls.crt) and key (tls.key); implies --tls redirect
+    --https-port <port>    Console HTTPS port (default 443)
     --data-dir <path>      Folder Koonj catalogs files from (default ~/.koonj/data)
     --openobserve <email>  Include OpenObserve, with this admin email
     --release <version>    Koonj release to install or upgrade to (default latest)
@@ -71,6 +74,7 @@ ${COMMANDS.map((command) => `    ${command.usage.padEnd(width)}${command.summary
   Examples
     $ koonj install
     $ koonj install --yes --host koonj.lan --ui-port 8080
+    $ koonj install --yes --host koonj.example.com --tls-cert-dir /srv/koonj/certs
     $ koonj config set ports.ui 8080
     $ koonj logs -f koonj-server
 
@@ -96,6 +100,9 @@ ${COMMANDS.map((command) => `    ${command.usage.padEnd(width)}${command.summary
       host: { type: 'string' },
       uiPort: { type: 'number' },
       dataDir: { type: 'string' },
+      tls: { type: 'string' },
+      tlsCertDir: { type: 'string' },
+      httpsPort: { type: 'number' },
       openobserve: { type: 'string' },
       release: { type: 'string' },
       manifest: { type: 'string' },
@@ -140,10 +147,15 @@ async function presetConfig(flags: Flags, deps: Deps): Promise<{ config: Install
   }
   const { smtpPassword, ...fromFile } = file;
   const uiPort = flags.uiPort ?? fromFile.ports?.ui ?? (await suggestPort(80, [8080, 8000, 8888, 18080]));
+  const tls = presetTls(fromFile.tls, {
+    ...(flags.tls !== undefined && { mode: flags.tls }),
+    ...(flags.tlsCertDir !== undefined && { certDir: flags.tlsCertDir }),
+  });
   const config: InstallConfigInput = {
     ...fromFile,
     host: flags.host ?? fromFile.host ?? 'localhost',
-    ports: { ...fromFile.ports, ui: uiPort },
+    ports: { ...fromFile.ports, ui: uiPort, ...(flags.httpsPort !== undefined && { uiHttps: flags.httpsPort }) },
+    ...(tls !== undefined && { tls }),
     dataDir: expandPath(flags.dataDir ?? fromFile.dataDir ?? deps.paths.defaultDataDir),
     ...(flags.openobserve !== undefined && { observability: { enabled: true, rootEmail: flags.openobserve } }),
   };

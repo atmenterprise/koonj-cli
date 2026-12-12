@@ -8,7 +8,7 @@ A TypeScript + React ([Ink](https://github.com/vadimdemedes/ink)) command-line t
 
 - **Upstream:** Koonj itself lives in `../koonj` (repository `atmenterprise/koonj`). Its `.github/workflows/cd.yml` publishes the bundle and `manifest.json` to GitHub Releases (private) and to Docker Hub as the OCI artifact `appsthatmatter/koonj-cli`, which is where this CLI downloads from.
 - **Distribution:** standalone Bun binaries (installed with `scripts/install.sh` / `scripts/install.ps1`) and npm (`@appsthatmatter/koonj`).
-- **Scope:** local and single-server installs over plain HTTP. No TLS or reverse proxy.
+- **Scope:** local and single-server installs, over HTTP or Koonj's own HTTPS. The CLI configures HTTPS from certificates the user provides; it never issues, copies or renews them, and does not set up a reverse proxy.
 
 ## Commands
 
@@ -40,6 +40,7 @@ tar --exclude=node_modules --exclude=dist --exclude=.git -cf - . | docker run --
   - Tests pass fakes, and must not need Docker or the network.
 - **Drive Compose, don't replace it.** Use the `Compose` class (`src/core/docker/compose.ts`), never the Docker API. The deployment must stay an ordinary compose project that works without the CLI.
 - **Values that must agree are derived, never hand-set.** Add new `.env` values to `deriveEnv` (`src/core/config/derive.ts`): URLs, CORS, redirect URIs, bind addresses, ports. `test/core/config/scenarios.test.ts` checks every derived key exists in the release's `.env.example` and round-trips. Update `test/fixtures/env.example` when upstream changes.
+- **TLS mirrors upstream.** `tls.mode` is Koonj's `KOONJ_TLS_MODE`. `composeLayout` adds `docker-compose.tls.yml`, `docker-compose.tls-internal.yml` and `docker-compose.ca.yml` as needed, and `assertSupportsTls` rejects releases without them. Certificate files are checked in `src/core/ops/tls.ts`. The CLI always talks to Keycloak over its loopback HTTP port. The upstream rules are in `../koonj/docs/guide/DEPLOYMENT-GUIDE.md`.
 - **User-facing errors are `KoonjError(message, hint, { details })`.** The message says what happened, the hint says what to do, and the details are supporting lines such as log excerpts. Docker failures are translated in `src/core/diagnose.ts`. Add a rule there, with a test using real Docker text, rather than special-casing at call sites.
 - **Plain output vs Ink:**
   - Commands that hand the terminal to another program (`logs`, `config edit`, `mount`) or print JSON live in `src/plain.ts` and return an exit code.

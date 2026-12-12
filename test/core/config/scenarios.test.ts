@@ -1,12 +1,12 @@
 /**
  * End-to-end checks of config → .env → Keycloak realm, across the install
- * shapes the CLI supports (local laptop and single server, no TLS), using the
+ * shapes the CLI supports (local laptop and single server, over HTTP or HTTPS), using the
  * real .env.example and realm file.
  */
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { deriveEnv, keycloakUrl, uiUrl } from '../../../src/core/config/derive.js';
+import { deriveEnv, keycloakUrl, signInUrls, uiUrl } from '../../../src/core/config/derive.js';
 import { applyEnv, envToRecord, parseEnv, serializeEnv } from '../../../src/core/config/envfile.js';
 import { mergeEnv } from '../../../src/core/config/merge.js';
 import { KoonjConfigSchema, type KoonjConfigInput } from '../../../src/core/config/schema.js';
@@ -23,6 +23,9 @@ const scenarios: [string, Partial<KoonjConfigInput>][] = [
   ['laptop with OpenObserve and SMTP', { observability: { enabled: true, rootEmail: 'ops@example.com' }, smtp: { host: 'smtp.example.com' } }],
   ['single server by IP', { host: '192.168.1.20', ports: { ui: 8080, keycloak: 8181 } }],
   ['single server by name, FUSE and SMB', { host: 'koonj.lan', fuse: { enabled: true, smb: true } }],
+  ['single server over HTTPS', { host: 'koonj.lan', tls: { mode: 'redirect', certDir: '/srv/certs', hstsMaxAge: 300 } }],
+  ['HTTP and HTTPS, private CA, internal TLS', { host: 'koonj.lan', ports: { ui: 8080, uiHttps: 8443 }, tls: { mode: 'both', certDir: '/srv/certs', caBundle: '/srv/ca.crt', internalDir: '/srv/internal' } }],
+  ['laptop over HTTPS', { tls: { mode: 'both', certDir: '/srv/certs' } }],
   ['behind an existing proxy', { host: 'koonj.lan', publicUrls: { ui: 'https://koonj.example.com', keycloak: 'https://auth.example.com' } }],
 ];
 
@@ -48,7 +51,9 @@ describe.each(scenarios)('%s', (_name, overrides) => {
 
   it('keeps the URLs consistent with each other', () => {
     expect(env.KOONJ_PUBLIC_UI_URL).toBe(uiUrl(config));
-    expect(env.KOONJ_CORS_ALLOWED_ORIGINS).toBe(uiUrl(config));
+    const origins = env.KOONJ_CORS_ALLOWED_ORIGINS?.split(',');
+    expect(origins?.[0]).toBe(uiUrl(config));
+    for (const url of signInUrls(config)) expect(origins).toContain(url);
     expect(env.KOONJ_KEYCLOAK_EXTERNAL_URL).toBe(keycloakUrl(config));
     expect(env.KOONJ_UI_PORT).toBe(String(config.ports.ui));
     expect(env.KOONJ_KEYCLOAK_PORT).toBe(String(config.ports.keycloak));
@@ -65,19 +70,25 @@ describe.each(scenarios)('%s', (_name, overrides) => {
     const realm = JSON.parse(renderRealm(realmText, env)) as { clients: { clientId: string; redirectUris?: string[]; webOrigins?: string[] }[] };
     const ui = realm.clients.find((client) => client.clientId === 'koonj-ui');
     expect(ui?.redirectUris?.length).toBeGreaterThan(0);
-    for (const uri of ui?.redirectUris ?? []) expect(uri.startsWith(uiUrl(config)), uri).toBe(true);
+    expect([...new Set(ui?.redirectUris)]).toEqual(signInUrls(config).map((url) => `${url}/*`));
     expect(renderRealm(realmText, env)).not.toMatch(/\$\{/);
   });
 });
 
 describe('realm template', () => {
   it('lists its placeholders with their defaults', () => {
-    expect(realmPlaceholders(realmText)).toEqual([{ name: 'KOONJ_PUBLIC_UI_URL', defaultValue: 'http://localhost:8080' }]);
+    expect(realmPlaceholders(realmText)).toEqual([
+      { name: 'KOONJ_PUBLIC_UI_URL', defaultValue: 'http://localhost:8080' },
+      { name: 'KOONJ_PUBLIC_UI_HTTP_URL', defaultValue: '${KOONJ_PUBLIC_UI_URL:http://localhost:8080}' },
+    ]);
   });
 
   it('falls back to the default like Keycloak does, and flags values nobody sets', () => {
     expect(renderRealm('"${A:x}" "${B}"', {})).toBe('"x" "${B}"');
     expect(renderRealm('"${A:x}"', { A: '' })).toBe('"x"');
+    expect(renderRealm('"${A:${B:x}}/*"', {})).toBe('"x/*"');
+    expect(renderRealm('"${A:${B:x}}/*"', { B: 'b' })).toBe('"b/*"');
+    expect(unresolvedRealmPlaceholders('"${A:${B}}"', {})).toEqual(['B']);
     expect(unresolvedRealmPlaceholders('"${A:x}" "${B}"', {})).toEqual(['B']);
     expect(unresolvedRealmPlaceholders('"${B}"', { B: 'set' })).toEqual([]);
   });

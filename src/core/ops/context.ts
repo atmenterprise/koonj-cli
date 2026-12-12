@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import type { FetchLike } from '../bundle/fetch.js';
-import { composeLayout, secretsFromEnv } from '../config/derive.js';
+import { composeLayout, secretsFromEnv, servesHttps } from '../config/derive.js';
 import { envToRecord, parseEnv, type EnvDocument } from '../config/envfile.js';
 import type { KoonjConfig, Secrets } from '../config/schema.js';
 import { Compose } from '../docker/compose.js';
@@ -45,6 +45,7 @@ export function composeFor(config: KoonjConfig, deps: Deps): Compose {
     [config.ports.ui]: 'ports.ui',
     [config.ports.keycloak]: 'ports.keycloak',
     [config.ports.postgres]: 'ports.postgres',
+    ...(servesHttps(config) && { [config.ports.uiHttps]: 'ports.uiHttps', [config.ports.keycloakHttps]: 'ports.keycloakHttps' }),
     ...(config.observability.enabled && { [config.ports.openobserve]: 'ports.openobserve' }),
   };
   return new Compose(

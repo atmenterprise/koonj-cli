@@ -31,12 +31,24 @@ const Origin = z
     message: 'Use an origin such as https://koonj.example.com, without a path',
   });
 
+/** What Koonj's `KOONJ_TLS_MODE` accepts: HTTP only, HTTP and HTTPS, or HTTPS with HTTP redirected to it. */
+export const TLS_MODES = ['http', 'both', 'redirect'] as const;
+
+/** A file inside the certificate folder. Koonj's console container accepts only these characters. */
+const CertificateFile = z
+  .string()
+  .trim()
+  .regex(/^(?!\/)(?!.*\.\.)[A-Za-z0-9._/-]+$/, {
+    message: 'Enter a file name or path inside the certificate folder, such as tls.crt',
+  });
+
 export const SMTP_TLS_MODES = ['STARTTLS', 'SSL', 'NONE'] as const;
 
 export const KoonjConfigSchema = z
   .object({
     /** Koonj release, matching a manifest `version` and the image tags. */
     version: z.string().min(1),
+    /** Scheme of the console URL when a proxy in front of Koonj adds HTTPS. `tls.mode` is for HTTPS served by Koonj itself. */
     scheme: z.enum(['http', 'https']).default('http'),
     /** Name or address browsers use to reach this machine. */
     host: Hostname.default('localhost'),
@@ -46,6 +58,9 @@ export const KoonjConfigSchema = z
         keycloak: Port.default(8180),
         postgres: Port.default(5432),
         openobserve: Port.default(5080),
+        /** Used only when `tls.mode` turns HTTPS on. */
+        uiHttps: Port.default(443),
+        keycloakHttps: Port.default(8543),
       })
       .prefault({}),
     /**
@@ -53,6 +68,25 @@ export const KoonjConfigSchema = z
      * URLs than scheme://host:port (for example TLS on :443).
      */
     publicUrls: z.object({ ui: Origin.optional(), keycloak: Origin.optional() }).prefault({}),
+    /** HTTPS served by Koonj, and the certificates it uses and trusts. Only paths are stored here, never keys. */
+    tls: z
+      .object({
+        mode: z.enum(TLS_MODES).default('http'),
+        /** Host directory with the PEM certificate and key for the console and Keycloak. */
+        certDir: AbsolutePath.optional(),
+        certFile: CertificateFile.default('tls.crt'),
+        keyFile: CertificateFile.default('tls.key'),
+        /** A separate certificate for Keycloak's hostname, in the same directory. Used once both are set, as `config set` changes one at a time. */
+        keycloakCertFile: CertificateFile.optional(),
+        keycloakKeyFile: CertificateFile.optional(),
+        /** HSTS lifetime in seconds; redirect mode only. */
+        hstsMaxAge: z.number().int().min(0).default(0),
+        /** PEM file of private CAs to trust for outbound connections. */
+        caBundle: AbsolutePath.optional(),
+        /** Host directory with ca.crt, tls.crt and tls.key for the bundled PostgreSQL and RabbitMQ. */
+        internalDir: AbsolutePath.optional(),
+      })
+      .prefault({}),
     /** Host directory mounted into koonj-server (and the FUSE backing directory). */
     dataDir: AbsolutePath,
     observability: z
@@ -90,8 +124,22 @@ export const KoonjConfigSchema = z
     if (config.fuse.smb && !config.fuse.enabled) {
       ctx.addIssue({ code: 'custom', path: ['fuse', 'smb'], message: 'The SMB gateway needs the FUSE gateway enabled' });
     }
+    const { tls } = config;
+    const https = tls.mode !== 'http';
+    if (https && !tls.certDir) {
+      ctx.addIssue({ code: 'custom', path: ['tls', 'certDir'], message: 'HTTPS needs the folder that holds the certificate and key. Set tls.certDir first' });
+    }
+    if (tls.hstsMaxAge > 0 && tls.mode !== 'redirect') {
+      ctx.addIssue({ code: 'custom', path: ['tls', 'hstsMaxAge'], message: 'HSTS works only when tls.mode is redirect. Set tls.hstsMaxAge to 0 for other modes' });
+    }
+    for (const name of ['ui', 'keycloak'] as const) {
+      // Browsers block an HTTPS console from calling an HTTP Keycloak, and invitations must use the HTTPS console.
+      if (https && config.publicUrls[name]?.startsWith('http:')) {
+        ctx.addIssue({ code: 'custom', path: ['publicUrls', name], message: 'Use an https:// URL, or clear it, when tls.mode turns HTTPS on' });
+      }
+    }
     // Report a clash on both ports, so whichever one the user is editing shows it.
-    const ports = Object.entries(config.ports);
+    const ports = Object.entries(config.ports).filter(([name]) => https || !name.endsWith('Https'));
     for (const [name, port] of ports) {
       const other = ports.find(([otherName, otherPort]) => otherName !== name && otherPort === port);
       if (other) ctx.addIssue({ code: 'custom', path: ['ports', name], message: `Port ${port} is already used for ${other[0]}` });
